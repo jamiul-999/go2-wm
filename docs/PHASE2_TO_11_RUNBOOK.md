@@ -191,8 +191,8 @@ Before running the full oracle, execute only one decision with the pinned mjlab 
 export GO2_POLICY_CHECKPOINT="$CHECKPOINT"
 cd "$UNITREE_MJLAB_DIR"
 python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
-  --decisions "$GO2_WM_DIR/outputs/decisions_ensemble.jsonl" \
-  --output "$GO2_WM_DIR/outputs/oracle_ensemble.jsonl" --start 0 --stop 1
+  --decisions "$GO2_WM_DIR/outputs/decisions_test_id.jsonl" \
+  --output "$GO2_WM_DIR/outputs/oracle_test_id.jsonl" --start 0 --stop 1
 ```
 
 Only after the one-decision gate passes, run the remaining decision range in manageable batches by setting `--start` and `--stop`; the runner appends results and skips completed decision IDs. Do not relax the state replay tolerance just to obtain labels. If source-state replay fails, investigate the seed, simulator revision, checkpoint, startup randomization and command alignment; recapture data with the updated seeded Phase 1 recorder if necessary.
