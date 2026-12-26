@@ -44,6 +44,8 @@ def _one_replay(context, prefix, target, scale, candidates):
         expected_checkpoint_sha256=context.get("checkpoint_sha256"),
         domain_randomization_overrides=context.get("domain_randomization_overrides") or {},
         **(context.get("planner_sensor_corruption") or {}),
+        rough_terrain=bool(context.get("rough_terrain", False)),
+        push_disturbance=bool(context.get("push_disturbance", False)),
     )
     try:
         prefix = np.asarray(prefix, dtype=np.float32).reshape(-1, 3)

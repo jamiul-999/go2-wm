@@ -13,7 +13,10 @@ def profile_overrides(profile: str) -> dict:
     fixed_kp = [1.0, 1.0]
     fixed_kd = [1.0, 1.0]
     fixed_effort = [1.0, 1.0]
-    if profile in ("ood_sensor_noise", "ood_observation_delay", "ood_joint_position_dropout"):
+    if profile in (
+        "ood_sensor_noise", "ood_observation_delay", "ood_joint_position_dropout",
+        "ood_rough_terrain", "ood_push_disturbance",
+    ):
         profile = "nominal"
     if profile == "nominal":
         return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
@@ -62,6 +65,14 @@ def sensor_profile_overrides(profile: str) -> dict:
     return {}
 
 
+def terrain_profile_enabled(profile: str) -> bool:
+    return profile == "ood_rough_terrain"
+
+
+def push_profile_enabled(profile: str) -> bool:
+    return profile == "ood_push_disturbance"
+
+
 def command_schedule_factory(spec: dict, command_interval: int):
     """Build deterministic piecewise-constant body-frame twist commands."""
     rng = np.random.default_rng(int(spec["seed"]))
@@ -86,6 +97,7 @@ def main() -> None:
         "nominal", "train_randomized", "ood_low_friction", "ood_com_shift",
         "ood_mass_scale", "ood_actuator_shift", "ood_sensor_noise",
         "ood_observation_delay", "ood_joint_position_dropout",
+        "ood_rough_terrain", "ood_push_disturbance",
     ], default="train_randomized")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--steps", type=int, default=1000)
@@ -131,7 +143,9 @@ def main() -> None:
             camera_depth=args.camera_depth, camera_rgb=args.camera_rgb,
             camera_width=args.camera_size, camera_height=args.camera_size,
             camera_interval=args.camera_interval, camera_fovy=args.camera_fovy,
-            **sensor_profile_overrides(args.profile))
+            **sensor_profile_overrides(args.profile),
+            rough_terrain=terrain_profile_enabled(args.profile),
+            push_disturbance=push_profile_enabled(args.profile))
     def schedule_factory(spec):
         return command_schedule_factory(spec, args.command_interval)
     result = collect_batch(adapter_factory, specs, args.output, schedule_factory,
@@ -141,7 +155,9 @@ def main() -> None:
         "camera": {"depth": args.camera_depth, "rgb": args.camera_rgb,
                    "size": args.camera_size, "interval": args.camera_interval,
                    "fovy_degrees": args.camera_fovy},
-        "planner_sensor_corruption": sensor_profile_overrides(args.profile)})
+        "planner_sensor_corruption": sensor_profile_overrides(args.profile),
+        "rough_terrain": terrain_profile_enabled(args.profile),
+        "push_disturbance": push_profile_enabled(args.profile)})
     print(json.dumps(result, indent=2))
 
 if __name__ == "__main__":

@@ -4,7 +4,10 @@ import argparse, hashlib, json, os
 from pathlib import Path
 import numpy as np
 from .cem import run_closed_loop_cem,run_closed_loop_risk_aware_cem
-from .collect_cli import profile_overrides, sensor_profile_overrides
+from .collect_cli import (
+    profile_overrides, sensor_profile_overrides,
+    terrain_profile_enabled, push_profile_enabled,
+)
 from .mjlab_adapter import PINNED_UNITREE_COMMIT,PinnedGo2MjlabAdapter
 from .planning import WorldModelPredictor
 
@@ -26,7 +29,7 @@ def main():
     p.add_argument("--controller-checkpoint",type=Path,required=True)
     p.add_argument("--planner",choices=["standard","risk_aware"],default="standard")
     p.add_argument("--risk-checkpoint",type=Path,default=None)
-    p.add_argument("--profile",choices=["nominal","train_randomized","ood_low_friction","ood_com_shift","ood_mass_scale","ood_actuator_shift","ood_sensor_noise","ood_observation_delay","ood_joint_position_dropout"],default="nominal")
+    p.add_argument("--profile",choices=["nominal","train_randomized","ood_low_friction","ood_com_shift","ood_mass_scale","ood_actuator_shift","ood_sensor_noise","ood_observation_delay","ood_joint_position_dropout","ood_rough_terrain","ood_push_disturbance"],default="nominal")
     p.add_argument("--simulator-root",type=Path,default=Path.cwd())
     p.add_argument("--task",default="Unitree-GO2-Flat")
     p.add_argument("--episodes",type=int,default=5);p.add_argument("--max-steps",type=int,default=500)
@@ -81,7 +84,9 @@ def main():
                 simulator_root=a.simulator_root,
                 expected_simulator_commit=PINNED_UNITREE_COMMIT,
                 domain_randomization_overrides=overrides,device=a.device,
-                **sensor_profile_overrides(a.profile))
+                **sensor_profile_overrides(a.profile),
+                rough_terrain=terrain_profile_enabled(a.profile),
+                push_disturbance=push_profile_enabled(a.profile))
             try:
                 if a.planner=="standard":
                     result=run_closed_loop_cem(predictor,adapter,max_steps=a.max_steps,
@@ -95,6 +100,8 @@ def main():
                 row={"episode_index":index,"seed":seed,"profile":a.profile,
                     "domain_randomization_overrides":overrides,
                     "planner_sensor_corruption":sensor_profile_overrides(a.profile),
+                    "rough_terrain":terrain_profile_enabled(a.profile),
+                    "push_disturbance":push_profile_enabled(a.profile),
                     "adapter_metadata":adapter.metadata(),
                     "result":result,"run_fingerprint":fingerprint}
             finally:

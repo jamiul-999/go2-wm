@@ -144,6 +144,8 @@ class PinnedGo2MjlabAdapter:
         planner_joint_velocity_noise_std: float = 0.0,
         planner_observation_delay_steps: int = 0,
         planner_dropout_modalities: tuple[str, ...] | list[str] = (),
+        rough_terrain: bool = False,
+        push_disturbance: bool = False,
     ) -> None:
         import torch
 
@@ -175,6 +177,8 @@ class PinnedGo2MjlabAdapter:
         self.domain_overrides = _validate_domain_overrides(
             dict(domain_randomization_overrides or {})
         )
+        self.rough_terrain = bool(rough_terrain)
+        self.push_disturbance = bool(push_disturbance)
         if camera_width < 16 or camera_height < 16 or camera_interval < 1:
             raise ValueError("Camera width/height must be >=16 and camera_interval >=1")
         if not 30.0 <= float(camera_fovy) <= 120.0:
@@ -224,6 +228,32 @@ class PinnedGo2MjlabAdapter:
         self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
         self._TensorDict = TensorDict
         cfg = load_env_cfg(self.task, play=True)
+        if self.rough_terrain:
+            # Keep the flat task's 47-D actor observation and PPO checkpoint,
+            # but replace the plane with the pinned Go2 rough-terrain generator.
+            import copy
+            from src.tasks.velocity.config.go2.env_cfgs import unitree_go2_rough_env_cfg
+
+            rough_cfg = unitree_go2_rough_env_cfg(play=True)
+            if rough_cfg.scene.terrain is None or rough_cfg.scene.terrain.terrain_generator is None:
+                raise RuntimeError("Pinned Go2 rough-terrain config has no terrain generator")
+            cfg.scene.terrain = copy.deepcopy(rough_cfg.scene.terrain)
+            cfg.events["randomize_terrain"] = copy.deepcopy(rough_cfg.events["randomize_terrain"])
+        if self.push_disturbance:
+            from mjlab.managers.event_manager import EventTermCfg
+            from src.tasks.velocity import mdp as velocity_mdp
+
+            cfg.events["project_push_robot"] = EventTermCfg(
+                func=velocity_mdp.push_by_setting_velocity,
+                mode="interval",
+                interval_range_s=(5.0, 6.0),
+                params={
+                    "velocity_range": {
+                        "x": (-0.5, 0.5), "y": (-0.5, 0.5), "z": (-0.3, 0.3),
+                        "roll": (-0.35, 0.35), "pitch": (-0.35, 0.35), "yaw": (-0.5, 0.5),
+                    }
+                },
+            )
         if self.camera_enabled:
             from mjlab.sensor import CameraSensorCfg
 
@@ -580,6 +610,8 @@ class PinnedGo2MjlabAdapter:
                 "invalid_depth_encoding": "depth=0 and depth_valid=0",
             },
             "imu_streams": sorted(self.imu_sensors),
+            "rough_terrain": self.rough_terrain,
+            "push_disturbance": self.push_disturbance,
             "planner_sensor_corruption": {
                 "planner_gyro_noise_std": self.planner_observation_stream.settings["gyro_noise_std"],
                 "planner_joint_position_noise_std": self.planner_observation_stream.settings["joint_position_noise_std"],

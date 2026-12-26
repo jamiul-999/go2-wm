@@ -251,6 +251,8 @@ def generate_decisions(
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
                         "domain_randomization_overrides": meta.get("domain_randomization_overrides", {}),
                         "planner_sensor_corruption": meta.get("planner_sensor_corruption", {}),
+                        "rough_terrain": bool(meta.get("rough_terrain", False)),
+                        "push_disturbance": bool(meta.get("push_disturbance", False)),
                         "replay_prefix_commands": actions[:t].tolist(),
                         "initial_model_observation": obs[t].tolist(),
                         "initial_obs_scale": np.asarray(obs_scale).tolist(),

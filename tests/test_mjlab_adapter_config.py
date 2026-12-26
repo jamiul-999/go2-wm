@@ -51,3 +51,16 @@ def test_sensor_ood_profiles_are_separate_from_physics_randomization():
     assert dropout["planner_dropout_modalities"] == ("joint_position",)
     assert profile_overrides("ood_sensor_noise") == profile_overrides("nominal")
     assert profile_overrides("ood_observation_delay") == profile_overrides("nominal")
+
+
+
+def test_terrain_and_push_profiles_are_opt_in_and_independent():
+    from go2_wm.collect_cli import (
+        profile_overrides, terrain_profile_enabled, push_profile_enabled,
+    )
+    assert terrain_profile_enabled("ood_rough_terrain")
+    assert not terrain_profile_enabled("ood_push_disturbance")
+    assert push_profile_enabled("ood_push_disturbance")
+    assert not push_profile_enabled("ood_rough_terrain")
+    assert profile_overrides("ood_rough_terrain") == profile_overrides("nominal")
+    assert profile_overrides("ood_push_disturbance") == profile_overrides("nominal")
