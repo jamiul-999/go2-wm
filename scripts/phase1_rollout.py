@@ -434,49 +434,50 @@ def main():
                 environment_action
             )
 
-                next_td = TensorDict(next_obs, batch_size=[1])
-                next_obs_np = to_numpy_tree(next_td)
-                next_state = _ground_truth_snapshot(env, foot_site_ids)
-                next_command = env.command_manager.get_command("twist")
+            next_td = TensorDict(next_obs, batch_size=[1])
+            next_obs_np = to_numpy_tree(next_td)
+            next_state = _ground_truth_snapshot(env, foot_site_ids)
+            next_command = env.command_manager.get_command("twist")
 
-                obs_rows.append(
-                    {key: value[0].copy() for key, value in current_obs.items()}
-                )
-                next_obs_rows.append(
-                    {key: value[0].copy() for key, value in next_obs_np.items()}
-                )
-                state_rows.append(current_state)
-                next_state_rows.append(next_state)
-                policy_actions.append(_env0(policy_action))
-                environment_actions.append(_env0(environment_action))
-                action_targets.append(
-                    _env0(robot.data.joint_pos_target[:, action_joint_indices])
-                )
-                commands.append(command_row)
-                next_commands.append(_env0(next_command))
-                rewards.append(float(reward[0].detach().cpu()))
-                term = bool(terminated[0].detach().cpu())
-                trunc = bool(truncated[0].detach().cpu())
-                terminated_rows.append(term)
-                truncated_rows.append(trunc)
-                episode_ids.append(0)
-                timesteps.append(step)
+            obs_rows.append(
+                {key: value[0].copy() for key, value in current_obs.items()}
+            )
+            next_obs_rows.append(
+                {key: value[0].copy() for key, value in next_obs_np.items()}
+            )
+            state_rows.append(current_state)
+            next_state_rows.append(next_state)
+            policy_actions.append(_env0(policy_action))
+            environment_actions.append(_env0(environment_action))
+            action_targets.append(
+                _env0(robot.data.joint_pos_target[:, action_joint_indices])
+            )
+            commands.append(command_row)
+            next_commands.append(_env0(next_command))
+            rewards.append(float(reward[0].detach().cpu()))
+            term = bool(terminated[0].detach().cpu())
+            trunc = bool(truncated[0].detach().cpu())
+            terminated_rows.append(term)
+            truncated_rows.append(trunc)
+            episode_ids.append(0)
+            timesteps.append(step)
 
-                obs_td = next_td
-                if args.render:
-                    try:
-                        frame = env.render()
-                        if frame is not None:
-                            frames.append(frame)
-                    except Exception as exc:
-                        print(f"[WARN] Offscreen rendering stopped: {exc}")
-                        args.render = False
-                if term or trunc:
-                    print(
-                        f"Episode ended at step {step + 1}: "
-                        f"terminated={term}, truncated={trunc}"
-                    )
-                    break
+            obs_td = next_td
+            if args.render:
+                try:
+                    frame = env.render()
+                    if frame is not None:
+                        frames.append(frame)
+                except Exception as exc:
+                    print(f"[WARN] Offscreen rendering stopped: {exc}")
+                    args.render = False
+            if term or trunc:
+                print(
+                    f"Episode ended at step {step + 1}: "
+                    f"terminated={term}, truncated={trunc}"
+                )
+                break
+
     finally:
         env.close()
 
