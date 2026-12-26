@@ -90,7 +90,7 @@ These are source-level fixes only. They have **not** been executed against the p
 
 | Check | Result |
 |---|---|
-| Repository tests at audit base | Not run in this execution environment; no checkout/runtime execution performed. Existing test files cover episode validation/splits, HDF5 roundtrip, candidate generation/scoring and feature leakage invariance. |
+| Repository tests at audit base | Not run in the original source-audit environment. GitHub Actions later passed the full workflow on ancestor commit `c2ee064f` (pip install, compileall, shell syntax, notebook-cell compilation and pytest). The subsequent Phase 1/Phase 8 inference-boundary and artifact-overwrite changes are not covered by that completed run; CI for the current head is pending. |
 | Oracle adapter import/runtime | Not run; pinned Unitree Mjlab environment unavailable here. |
 | Nonzero-prefix replay | Not run; mandatory Kaggle manual gate. |
 | GPU training / CEM / risk experiments | Not run in this audit. |
