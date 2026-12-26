@@ -452,7 +452,12 @@ class PinnedGo2MjlabAdapter:
             model_observation(self.obs), sim_timestamp, use_seed
         )
         self._planner_observation_timestamp = planner_timestamp
-        return {"obs": planner_obs, "planner_observation_timestamp": planner_timestamp}
+        result = {"obs": planner_obs, "planner_observation_timestamp": planner_timestamp}
+        # ManagerBasedRlEnv.reset() calls sim.sense() before returning, so the
+        # CameraSensor context contains the reset-state frame at this timestamp.
+        if self.camera_enabled:
+            result.update(self._capture_camera())
+        return result
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
         import torch
@@ -501,7 +506,7 @@ class PinnedGo2MjlabAdapter:
         transition.update(current_snapshot)
         if "sim_timestamp" in current_snapshot:
             transition["imu_timestamp"] = float(current_snapshot["sim_timestamp"])
-        if self.camera_enabled and (self._steps % self.camera_interval == 0):
+        if self.camera_enabled and ((self._steps + 1) % self.camera_interval == 0):
             transition.update(self._capture_camera())
         for key, value in next_snapshot.items():
             if key != "sim_timestamp":

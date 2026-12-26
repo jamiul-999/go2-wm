@@ -76,6 +76,7 @@ def load_labeled(path, epsilon=None):
             regret = float(costs[selected] - np.min(costs))
             rows.append({
                 "episode_id": record["episode_id"],
+                "model_type": record.get("model_type"),
                 "features": _features(record).tolist(),
                 "regret": regret,
                 "label": None if epsilon is None else int(regret > epsilon),
@@ -242,6 +243,13 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
         raise ValueError("epsilon_quantile must be between zero and one")
     split = json.loads(Path(split_file).read_text())["splits"]
     rows = load_labeled(decisions, epsilon=None)
+    source_model_types = {row.get("model_type") for row in rows}
+    if len(source_model_types) > 1:
+        raise ValueError(
+            "Train separate risk estimators per world-model architecture; "
+            f"found {sorted(str(value) for value in source_model_types)}"
+        )
+    source_model_type = next(iter(source_model_types)) if source_model_types else None
 
     def group(name):
         allowed = set(split.get(name, []))
@@ -291,6 +299,7 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
     }
     payload = {
         "model_type": "linear_logistic_predecision_regret",
+        "source_model_type": source_model_type,
         "feature_names": list(FEATURES),
         "weights": weights.tolist(),
         "bias": float(bias),
@@ -325,6 +334,12 @@ def evaluate_risk(decisions, split_file, checkpoint, split_name="test_id"):
     ids = set(json.loads(Path(split_file).read_text())["splits"].get(split_name, []))
     rows = [row for row in load_labeled(decisions, payload["regret_epsilon"])
             if row["episode_id"] in ids]
+    expected_source = payload.get("source_model_type")
+    actual_sources = {row.get("model_type") for row in rows}
+    if expected_source is not None and actual_sources and actual_sources != {expected_source}:
+        raise ValueError(
+            f"Risk checkpoint was trained for {expected_source!r}, not {actual_sources!r}"
+        )
     if not rows:
         raise ValueError(f"No labeled decisions for {split_name}")
     X = np.asarray([row["features"] for row in rows])

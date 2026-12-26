@@ -22,6 +22,7 @@ def test_risk_report_compares_decision_aware_and_predecision_baselines(tmp_path)
             rows.append({
                 "decision_id": f"{episode_id}:0",
                 "episode_id": episode_id,
+                "model_type": "ensemble",
                 "obs": [0.1, 0.2, 0.3],
                 "candidate_scores": scores,
                 "candidate_info": [{"uncertainty_proxy": uncertainty} for _ in scores],
@@ -38,3 +39,33 @@ def test_risk_report_compares_decision_aware_and_predecision_baselines(tmp_path)
     assert set(report["baselines"]) == {"uncertainty_only", "decision_margin_only"}
     assert report["decision_aware_model"]["n"] == 4
     assert report["baselines"]["uncertainty_only"]["n"] == 4
+
+
+
+def test_risk_training_rejects_mixed_world_model_architectures(tmp_path):
+    split_path = tmp_path / "split.json"
+    split_path.write_text(json.dumps({"splits": {
+        "train": ["tr1", "tr2", "tr3", "tr4"],
+        "validation": ["va1", "va2", "va3", "va4"],
+        "test_id": [], "test_ood": [],
+    }}))
+    rows = []
+    for i, eid in enumerate(["tr1", "tr2", "tr3", "tr4", "va1", "va2", "va3", "va4"]):
+        rows.append({
+            "decision_id": f"{eid}:0", "episode_id": eid,
+            "model_type": "ensemble" if i < 4 else "jepa",
+            "obs": [0.1, 0.2, 0.3],
+            "candidate_scores": [0.0, 0.2, 0.4, 0.6],
+            "candidate_info": [{"uncertainty_proxy": float(i % 2)} for _ in range(4)],
+            "predicted_margin": float(i % 2),
+            "selected_candidate": 0,
+            "oracle": {"candidate_costs": [float(i % 2), 0.0, 0.0, 0.0]},
+        })
+    decisions = tmp_path / "mixed.jsonl"
+    decisions.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    try:
+        train_risk(decisions, split_path, tmp_path / "risk.json", epsilon=0.1)
+    except ValueError as exc:
+        assert "separate risk estimators" in str(exc)
+    else:
+        raise AssertionError("Expected architecture-mixed risk training to fail")
