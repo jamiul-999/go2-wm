@@ -19,7 +19,7 @@ A code path may be implemented without being tested or scientifically validated.
 
 | Phase | Current evidence | Status | Gap / next action |
 |---|---|---|---|
-| 1 Simulator/PPO | Kaggle notebook, phase1 recorder, PPO checkpoint-backed rollout schema and provenance manifest. README explicitly says completion depends on inspected Kaggle run. | Implemented; experimental status unverified | Inspect actual checkpoint, run logs and rollout in Kaggle; verify pinned commit/hash. |
+| 1 Simulator/PPO | Kaggle notebook, phase1 recorder, PPO checkpoint-backed rollout schema and provenance manifest. Recorder now confines inference mode to policy forward, clones action after leaving inference mode, steps simulator outside inference mode, and refuses to overwrite an existing rollout NPZ/manifest. README explicitly says completion depends on inspected Kaggle run. | Implemented; experimental status unverified | Inspect actual checkpoint, run logs and rollout in Kaggle; verify pinned commit/hash. The recorder's runtime change is compile/CI pending. |
 | 2 Characterization | `phase2_characterize.py`, config exporter, Go2 integration docs and runbook. | Implemented; execution unverified | Export resolved runtime config and inspect physical/simulator parameter inventory. |
 | 3 Pilot protocol | Phase 3 collection script, NPZ schema, conversion and HDF5 episode writer. | Implemented; pilot artifacts referenced by handoff but not independently inspected here | Verify all 10 NPZ manifests, transition alignment, seed and metadata. |
 | 4 Large-scale collection | Added simulator-independent resumable batch orchestration with stable episode IDs, duplicate rejection, skip-existing behavior and append-only JSONL manifest; existing one-episode recorder remains intact. | Partial; fake-adapter tests added, CI pending | No pinned-Mjlab batch adapter, interruption/restart experiment, throughput/storage profile or demonstrated 500–1,000 episode run. HDF5 is the source of truth if a process stops after an episode write but before its manifest append. |
@@ -63,6 +63,10 @@ This is a generic orchestration layer, not yet a concrete pinned-Mjlab collector
 - Added tests for expanded feature dimension, oracle-field invariance and risk metrics.
 
 These source and test changes have not yet been executed by CI in this audit.
+
+### Phase 1 recorder safety corrections in this branch
+- Applied the same safe inference/step boundary to the Phase 1 recorder: policy forward under inference mode; ordinary cloned action passed to simulator after leaving inference mode.
+- Added a fail-closed check against overwriting an existing rollout NPZ or manifest.
 
 ### Oracle adapter corrections in this branch
 - Convert dataclass RL config with `dataclasses.asdict`; retain fallback handling for dict-like/ordinary objects.
