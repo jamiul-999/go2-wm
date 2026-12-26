@@ -234,7 +234,7 @@ This compares baseline model-MPC selection against a validation-tuned uncertaint
 
 The detailed dataset-specific protocol, schema, extraction, QC gates and claim boundaries are in [PHASE11_REAL_DATA_VALIDATION.md](PHASE11_REAL_DATA_VALIDATION.md). The primary candidate is the physical QuadSLAM Go2 dataset. It is not assumed to provide a verified high-level command stream, so its first evaluation is a matched 30-D state-only transfer diagnostic, not action-conditioned MPC validation.
 
-First reconvert the simulator rollout NPZ files using the updated converter so the HDF5 shard retains raw base pose, world velocity and joint states. If those arrays are absent from the NPZ, rerun only the numeric rollout recorder with the existing PPO checkpoint; do not retrain PPO. Use the same episode IDs as the frozen split manifest and write a separate HDF5 shard. Then download one ROS1 bag and source the dataset's message package:
+First reconvert the simulator rollout NPZ files using the updated converter so the HDF5 shard retains raw base pose, world velocity and joint states. If those arrays are absent from the NPZ, rerun only the numeric rollout recorder with the existing PPO checkpoint; do not retrain PPO. Use the same episode IDs as the frozen split manifest and write a separate HDF5 shard. Then download one ROS1 bag and source a generated unitree_legged_msgs package matching the bag's message definitions/MD5s. The public dataset repository README documents the schema but does not include a built ROS package; obtain the matching definitions from the dataset authors or referenced legkilo source:
 
 ```bash
 mapfile -t NPZS < <(find outputs/phase3_id outputs/phase3_ood_low_friction -name go2_rollout.npz -type f | sort)
