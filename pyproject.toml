@@ -33,6 +33,7 @@ go2wm-plan-decisions = "go2_wm.planning:main_generate"
 go2wm-attach-oracle = "go2_wm.planning:main_attach"
 go2wm-train-risk = "go2_wm.risk:main"
 go2wm-evaluate-ensemble-rollouts = "go2_wm.ensemble_eval:main"
+go2wm-phase11 = "go2_wm.phase11:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
