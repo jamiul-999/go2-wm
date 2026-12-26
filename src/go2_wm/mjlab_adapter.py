@@ -139,6 +139,11 @@ class PinnedGo2MjlabAdapter:
         camera_height: int = 64,
         camera_interval: int = 5,
         camera_fovy: float = 80.0,
+        planner_gyro_noise_std: float = 0.0,
+        planner_joint_position_noise_std: float = 0.0,
+        planner_joint_velocity_noise_std: float = 0.0,
+        planner_observation_delay_steps: int = 0,
+        planner_dropout_modalities: tuple[str, ...] | list[str] = (),
     ) -> None:
         import torch
 
@@ -185,6 +190,15 @@ class PinnedGo2MjlabAdapter:
         self._steps = 0
         self.camera_sensor = None
         self.imu_sensors = {}
+        from .sensor_stream import PlannerObservationStream
+        self.planner_observation_stream = PlannerObservationStream(
+            gyro_noise_std=planner_gyro_noise_std,
+            joint_position_noise_std=planner_joint_position_noise_std,
+            joint_velocity_noise_std=planner_joint_velocity_noise_std,
+            delay_steps=planner_observation_delay_steps,
+            dropout_modalities=planner_dropout_modalities,
+        )
+        self._planner_observation_timestamp = 0.0
 
         # Startup randomization is sampled during environment construction.
         random.seed(self.seed)
@@ -433,7 +447,12 @@ class PinnedGo2MjlabAdapter:
         self._set_command(np.zeros(3, dtype=np.float32))
         # Camera frames are captured after control updates, once the renderer has
         # produced a fresh SensorContext for this episode.
-        return {"obs": model_observation(self.obs)}
+        sim_timestamp = float(_env0(self.env.sim.data.time))
+        planner_obs, planner_timestamp = self.planner_observation_stream.reset(
+            model_observation(self.obs), sim_timestamp, use_seed
+        )
+        self._planner_observation_timestamp = planner_timestamp
+        return {"obs": planner_obs, "planner_observation_timestamp": planner_timestamp}
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
         import torch
@@ -461,8 +480,14 @@ class PinnedGo2MjlabAdapter:
         next_obs, reward, terminated, truncated, _extras = self.env.step(environment_action)
         next_obs = self._as_tensor_dict(next_obs)
         next_snapshot = self._snapshot()
+        next_sim_timestamp = float(_env0(self.env.sim.data.time))
+        planner_next_obs, planner_next_timestamp = self.planner_observation_stream.push(
+            model_observation(next_obs), next_sim_timestamp
+        )
         transition = {
-            "next_obs": model_observation(next_obs),
+            "next_obs": planner_next_obs,
+            "planner_observation_timestamp": float(self._planner_observation_timestamp),
+            "next_planner_observation_timestamp": float(planner_next_timestamp),
             # The model action is the planner command, not the PPO motor action.
             "action": command.copy(),
             "high_level_command": command.copy(),
@@ -471,7 +496,7 @@ class PinnedGo2MjlabAdapter:
             "reward": float(reward[0].detach().cpu()),
             "terminated": bool(terminated[0].detach().cpu()),
             "truncated": bool(truncated[0].detach().cpu()),
-            "next_sim_timestamp": _env0(self.env.sim.data.time),
+            "next_sim_timestamp": np.asarray(next_sim_timestamp, dtype=np.float64),
         }
         transition.update(current_snapshot)
         if "sim_timestamp" in current_snapshot:
@@ -482,6 +507,7 @@ class PinnedGo2MjlabAdapter:
             if key != "sim_timestamp":
                 transition[f"next_{key}"] = value
         self.obs = next_obs
+        self._planner_observation_timestamp = planner_next_timestamp
         self._steps += 1
         return transition
 
@@ -549,6 +575,17 @@ class PinnedGo2MjlabAdapter:
                 "invalid_depth_encoding": "depth=0 and depth_valid=0",
             },
             "imu_streams": sorted(self.imu_sensors),
+            "planner_sensor_corruption": {
+                "planner_gyro_noise_std": self.planner_observation_stream.settings["gyro_noise_std"],
+                "planner_joint_position_noise_std": self.planner_observation_stream.settings["joint_position_noise_std"],
+                "planner_joint_velocity_noise_std": self.planner_observation_stream.settings["joint_velocity_noise_std"],
+                "planner_observation_delay_steps": self.planner_observation_stream.settings["delay_steps"],
+                "planner_dropout_modalities": self.planner_observation_stream.settings["dropout_modalities"],
+            },
+            "planner_observation_policy": (
+                "Corruption affects only the 44-D planner observation; the low-level PPO "
+                "controller continues to receive clean Mjlab observations."
+            ),
             "notes": [
                 "The default Unitree Go2 flat task has no configured RGB/depth camera; optional project camera is added to the scene.",
                 "Depth/RGB frames are sampled asynchronously and retain simulation timestamps.",
