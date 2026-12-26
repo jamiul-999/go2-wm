@@ -13,15 +13,18 @@ The collector implementation in the latest branch revision is the resumable adap
 |---|---|---|
 | Pinned simulator collection | Concrete `PinnedGo2MjlabAdapter` using the pinned task registry, Go2 twist term, actor observation, PPO runner, and foot-contact sensor. Checks simulator commit and records checkpoint hash/package versions. | Requires Kaggle/Mjlab integration run. |
 | High-level action contract | HDF5 `actions` are the 3-D twist commands. The clipped PPO motor output and raw policy output are stored in separate arrays. The 44-D model state excludes the embedded command slots from the 47-D actor observation. | Pure schema behavior is unit-testable; simulator values still need runtime verification. |
-| Physical state capture | Per-transition joint position/velocity, base pose/velocity, foot contact state/force, foot site pose/velocity, and current/next simulator timestamps. | Verify shapes and sensor naming against the running pinned environment. |
-| Domain randomization | Explicit nominal, randomized training, low-friction OOD, and COM-shift OOD profiles, recorded in per-episode metadata. | Distribution ranges and resulting sampled values must be audited from actual output. |
+| Physical state capture | Per-transition joint position/velocity, base pose/velocity, foot contact state/force, foot air/contact timing, foot site pose/velocity, IMU acceleration/gyro, and simulator timestamps. | Verify values, units, frames and sensor naming against the running pinned environment. |
+| Camera stream | Opt-in body-mounted Mjlab camera with 64×64 default RGB/depth, asynchronous timestamps, zero-coded invalid depth and `depth_valid` mask. Capture every configurable number of control steps. | Camera-enabled GPU/Mjlab smoke episode is still required; no camera dataset has been generated. |
+| Domain randomization | Nominal/train/low-friction/COM-shift plus physically consistent all-body mass/inertia scaling and actuator PD-gain/effort scaling; separate `ood_mass_scale` and `ood_actuator_shift` profiles. | Randomized values are recorded from model arrays; validate sampled values and controller stability on Kaggle. |
 | Batch collection | CLI, deterministic high-level command schedule, stable per-episode IDs and seeds, HDF5 resume, append-only JSONL manifest. | Large-scale throughput/storage and long-run stability remain unmeasured. |
 | Crash recovery | HDF5 episode staging group is moved to its stable ID only after arrays and metadata flush. Interrupted pending groups are ignored by readers and reported by validation. Missing manifest rows are reconstructed from committed HDF5 metadata on resume. | Filesystem/process-interruption experiment remains to be run. |
 | Episode split | OOD split membership can be inferred from `ood_*` collection-profile metadata; episode-level leakage validation remains. | Validate resulting counts and domains before training. |
 | Matched model evaluation | Common evaluation harness runs MLP, Gaussian ensemble, and numeric JEPA on identical held-out episodes and logged command sequences; reports one-step errors, feature-group errors, autoregressive open-loop state/reward errors, and checkpoint hashes. | Needs fresh training checkpoints and a real research shard. |
-| Risk estimator | Added inference function for saved pre-decision logistic risk model. Risk features remain current observation and candidate/model diagnostics only. | Must validate probability calibration on held-out decisions and runtime feature distribution. |
+| Risk estimator | Pre-decision logistic risk model plus validation-selected single-feature baselines for uncertainty-only and decision-margin-only, with raw-score AUROC/AUPRC and classification/error-rate comparisons. | Must validate calibration and discrimination on complete held-out oracle sets. |
 | Risk-aware MPC | Risk-gated closed-loop CEM reruns the optimizer with a non-negative uncertainty penalty when validation-thresholded risk probability is high; records probabilities and intervention rate. | Unit tests/fake-adapter checks are not a simulator experiment. |
 | Closed-loop runner | CLI to run standard or risk-aware CEM through the pinned simulator adapter, with hashed model/controller provenance and immutable output files. | Run on Kaggle, compare paired seeds, and inspect simulator stability. |
+| Candidate generation | Offline decision generation now defaults to final-population CEM candidates; uniform random candidates remain an explicit diagnostic option. Oracle replay evaluates the exact candidate population used to define finite-set regret. | Regenerate versioned decision files; old pilot random candidate files remain unchanged. |
+| Storage profiler | HDF5 bytes by modality, transition/episode counts, frame shapes, profile/role counts, and linear storage extrapolation to target episode/step counts. | It is a storage estimate only; collection throughput must be measured empirically. |
 | Artifact preservation | Model checkpoints, evaluation reports, candidate files, split manifests, MPC reports, and oracle attachments refuse overwrite. Oracle JSONL remains append/resume by unique decision ID. | Use new versioned paths for each run. |
 
 ## Existing evidence to preserve
@@ -37,19 +40,20 @@ These pilot assets are not replaced by the new research shard.
 
 ## Important scientific limitations
 
-1. **Visual modality:** The current stock Go2 task does not configure RGB/depth capture. The new adapter records actual proprioception and contact streams only. It does not invent frames. A camera-backed extension still requires a separately verified camera setup and capture API.
+1. **Visual modality:** The stock Go2 task has no XML camera, but the project adapter can append an opt-in Mjlab CameraSensor. This code is not yet verified by an actual camera-enabled Kaggle rollout. No depth/RGB training data currently exists.
 2. **JEPA:** Current implementation is a numeric/proprioceptive action-conditioned JEPA-style model, not a visual JEPA.
 3. **Finite-set regret:** Oracle regret is relative to the sampled candidate set, not a global optimum.
 4. **Ensemble vs. deterministic:** The pilot metrics previously recorded show the deterministic MLP currently has lower state RMSE than the Gaussian ensemble. Do not claim the ensemble is superior without new matched results.
 5. **Risk calibration:** The pre-decision classifier is a compact logistic baseline. Its probability threshold and regret tolerance are validation-selected; probabilities are not guaranteed calibrated under a shifted runtime candidate distribution.
-6. **OOD scope:** The collection profiles cover low friction and a fixed COM offset. They do not yet cover the complete actuator, terrain, push, observation-delay, missing-modality, and sensor-noise matrix.
+6. **OOD scope:** Code now covers friction, COM, all-body mass/inertia scaling and actuator PD/effort variation. Terrain, scheduled pushes, sensor noise/delay, missing-modality tests and a complete factorial robustness matrix remain to be implemented/validated.
 7. **Hardware:** Physical Go2 collection, real-world counterfactual regret, sim-to-real validation, and hardware deployment are unavailable until a robot and safety protocol exist.
 
 ## Immediate Kaggle validation sequence
 
 1. Switch to this branch without discarding Kaggle-local changes; verify exact Unitree commit and PPO checkpoint hash.
 2. Install the repository editable with `--no-deps`; do not reinstall the simulator stack.
-3. Run the collection CLI for 2–10 smoke episodes and verify HDF5 schema, action dimensions, ground-truth arrays, timestamps, domain metadata, and manifest.
+3. Run 2–3 episodes with proprioception only, then 2–3 with --camera-depth --camera-size 64 --camera-interval 5. Verify HDF5 camera shapes, asynchronous timestamps, depth validity, IMU/contact fields, camera render path, and no unexplained frame drops.
+4. Smoke-test ood_mass_scale and ood_actuator_shift independently; confirm domain_randomization_realized contains body masses/inertias and actuator gains/effort ranges.
 4. Run the collection CLI again with identical IDs to confirm resume skips committed episodes. Simulate a missing manifest row and confirm it is repaired.
 5. Measure transitions/second, storage/episode, and failure rate before scaling toward hundreds of episodes.
 6. Collect randomized ID and explicit OOD profiles into the new research shard; infer and freeze the OOD episode split.

@@ -46,9 +46,9 @@ export POLICY=/kaggle/working/go2_phase1_artifacts/go2_policy.pt
 export SHARD=$WM/outputs/research/go2_research_v1.h5
 export MANIFEST=$WM/outputs/research/go2_research_v1.manifest.jsonl
 
-python $WM/scripts/phase4_collect_mjlab.py \\
-  --simulator-root "$PWD" --checkpoint "$POLICY" \\
-  --output "$SHARD" --manifest "$MANIFEST" \\
+python $WM/scripts/phase4_collect_mjlab.py \
+  --simulator-root "$PWD" --checkpoint "$POLICY" \
+  --output "$SHARD" --manifest "$MANIFEST" \
   --profile train_randomized --episodes 10 --steps 1000 --seed 20000 \
   --camera-depth --camera-size 64 --camera-interval 5
 ```
@@ -62,19 +62,33 @@ episodes already committed.
 Add OOD episodes to the same new shard so their metadata is preserved:
 
 ```bash
-python $WM/scripts/phase4_collect_mjlab.py \\
-  --simulator-root "$PWD" --checkpoint "$POLICY" \\
-  --output "$SHARD" --manifest "$MANIFEST" \\
+python $WM/scripts/phase4_collect_mjlab.py \
+  --simulator-root "$PWD" --checkpoint "$POLICY" \
+  --output "$SHARD" --manifest "$MANIFEST" \
   --profile ood_low_friction --episodes 20 --steps 1000 --seed 90000
 
-python $WM/scripts/phase4_collect_mjlab.py \\
-  --simulator-root "$PWD" --checkpoint "$POLICY" \\
-  --output "$SHARD" --manifest "$MANIFEST" \\
+python $WM/scripts/phase4_collect_mjlab.py \
+  --simulator-root "$PWD" --checkpoint "$POLICY" \
+  --output "$SHARD" --manifest "$MANIFEST" \
   --profile ood_com_shift --episodes 20 --steps 1000 --seed 91000
+
+python $WM/scripts/phase4_collect_mjlab.py \
+  --simulator-root "$PWD" --checkpoint "$POLICY" \
+  --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_mass_scale --episodes 20 --steps 1000 --seed 92000
+
+python $WM/scripts/phase4_collect_mjlab.py \
+  --simulator-root "$PWD" --checkpoint "$POLICY" \
+  --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_actuator_shift --episodes 20 --steps 1000 --seed 93000
 ```
 
 The available profiles are `nominal`, `train_randomized`,
-`ood_low_friction`, and `ood_com_shift`. The first collection pass should
+`ood_low_friction`, `ood_com_shift`, `ood_mass_scale`, and
+`ood_actuator_shift`. The randomized training profile varies friction,
+encoder bias, base COM, physically consistent body mass/inertia, and actuator
+PD gains/effort limits. The two additional OOD profiles isolate body
+mass/inertia scaling and actuator gain/effort shifts respectively. The first collection pass should
 be used to measure actual storage and simulator throughput; the 500–1,000
 episode target is a configurable research target, not a claim that Kaggle will
 finish it within a fixed time. Do not launch concurrent writers on one HDF5
@@ -98,8 +112,8 @@ go2wm-profile-dataset --shard "$SHARD" --target-episodes 500 \
 go2wm-validate --shard "$SHARD"
 go2wm-eda --shard "$SHARD" \
   --output "$WM/outputs/research/go2_research_eda_v1.json"
-go2wm-split --shard "$SHARD" \\
-  --output "$WM/outputs/research/go2_research_split_v1.json" \\
+go2wm-split --shard "$SHARD" \
+  --output "$WM/outputs/research/go2_research_split_v1.json" \
   --seed 2026 --infer-ood-from-metadata
 ```
 
@@ -113,18 +127,18 @@ Use new, versioned checkpoint names. Training commands refuse to overwrite an
 existing checkpoint.
 
 ```bash
-go2wm-train-dynamics --shard "$SHARD" \\
-  --split "$WM/outputs/research/go2_research_split_v1.json" \\
+go2wm-train-dynamics --shard "$SHARD" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
   --output "$WM/checkpoints/research_dynamics_v1.pt"
 
-go2wm-train-ensemble --shard "$SHARD" \\
-  --split "$WM/outputs/research/go2_research_split_v1.json" \\
-  --output "$WM/checkpoints/research_ensemble_v1.pt" \\
+go2wm-train-ensemble --shard "$SHARD" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --output "$WM/checkpoints/research_ensemble_v1.pt" \
   --members 5 --epochs 50
 
-go2wm-train-jepa --shard "$SHARD" \\
-  --split "$WM/outputs/research/go2_research_split_v1.json" \\
-  --output "$WM/checkpoints/research_jepa_v1.pt" \\
+go2wm-train-jepa --shard "$SHARD" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --output "$WM/checkpoints/research_jepa_v1.pt" \
   --epochs 100 --latent 128
 ```
 
@@ -134,12 +148,12 @@ Do not describe it as trained on depth or RGB.
 Evaluate the same episode IDs and logged high-level command sequences:
 
 ```bash
-go2wm-matched-evaluation --shard "$SHARD" \\
-  --split "$WM/outputs/research/go2_research_split_v1.json" \\
-  --split-name test_id \\
-  --mlp "$WM/checkpoints/research_dynamics_v1.pt" \\
-  --ensemble "$WM/checkpoints/research_ensemble_v1.pt" \\
-  --jepa "$WM/checkpoints/research_jepa_v1.pt" \\
+go2wm-matched-evaluation --shard "$SHARD" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --split-name test_id \
+  --mlp "$WM/checkpoints/research_dynamics_v1.pt" \
+  --ensemble "$WM/checkpoints/research_ensemble_v1.pt" \
+  --jepa "$WM/checkpoints/research_jepa_v1.pt" \
   --output "$WM/outputs/research/matched_id_v1.json"
 
 ```
@@ -158,15 +172,15 @@ Start with a small oracle batch to verify replay before scaling.
 Example for the ensemble on the training split:
 
 ```bash
-go2wm-plan-decisions --shard "$SHARD" \\
-  --checkpoint "$WM/checkpoints/research_ensemble_v1.pt" \\
-  --model ensemble --split "$WM/outputs/research/go2_research_split_v1.json" \\
+go2wm-plan-decisions --shard "$SHARD" \
+  --checkpoint "$WM/checkpoints/research_ensemble_v1.pt" \
+  --model ensemble --split "$WM/outputs/research/go2_research_split_v1.json" \
   --split-name train --candidates 16 --horizon 10 --stride 100 \
-  --candidate-generator cem --elites 4 --iterations 3 \\
+  --candidate-generator cem --elites 4 --iterations 3 \
   --output "$WM/outputs/research/ensemble_train_decisions_v1.jsonl"
 
-python "$WM/scripts/phase8_run_oracle_jsonl.py" \\
-  --decisions "$WM/outputs/research/ensemble_train_decisions_v1.jsonl" \\
+python "$WM/scripts/phase8_run_oracle_jsonl.py" \
+  --decisions "$WM/outputs/research/ensemble_train_decisions_v1.jsonl" \
   --output "$WM/outputs/research/ensemble_train_oracle_v1.jsonl"
 ```
 
@@ -177,9 +191,9 @@ all finite candidate costs before appending a label. Attach oracle outcomes
 only after complete coverage:
 
 ```bash
-go2wm-attach-oracle \\
-  --decisions "$WM/outputs/research/ensemble_train_decisions_v1.jsonl" \\
-  --oracle "$WM/outputs/research/ensemble_train_oracle_v1.jsonl" \\
+go2wm-attach-oracle \
+  --decisions "$WM/outputs/research/ensemble_train_decisions_v1.jsonl" \
+  --oracle "$WM/outputs/research/ensemble_train_oracle_v1.jsonl" \
   --output "$WM/outputs/research/ensemble_train_labeled_v1.jsonl"
 ```
 
@@ -212,9 +226,9 @@ go2wm-train-risk evaluate \
 ```
 
 ```bash
-go2wm-train-risk train \\
-  --decisions "$WM/outputs/research/ensemble_all_labeled_v1.jsonl" \\
-  --split "$WM/outputs/research/go2_research_split_v1.json" \\
+go2wm-train-risk train \
+  --decisions "$WM/outputs/research/ensemble_all_labeled_v1.jsonl" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
   --output "$WM/checkpoints/research_risk_v1.json"
 ```
 
@@ -222,19 +236,19 @@ Run standard CEM and risk-aware CEM on the same environment profile, seeds,
 model, candidate budget, and horizon:
 
 ```bash
-go2wm-run-mpc --model ensemble \\
-  --world-model "$WM/checkpoints/research_ensemble_v1.pt" \\
-  --controller-checkpoint "$POLICY" --planner standard \\
-  --profile ood_low_friction --episodes 5 --max-steps 300 \\
-  --horizon 10 --population 128 --elites 16 --iterations 4 --seed 45000 \\
+go2wm-run-mpc --model ensemble \
+  --world-model "$WM/checkpoints/research_ensemble_v1.pt" \
+  --controller-checkpoint "$POLICY" --planner standard \
+  --profile ood_low_friction --episodes 5 --max-steps 300 \
+  --horizon 10 --population 128 --elites 16 --iterations 4 --seed 45000 \
   --output "$WM/outputs/research/mpc_standard_ood_v1.json"
 
-go2wm-run-mpc --model ensemble \\
-  --world-model "$WM/checkpoints/research_ensemble_v1.pt" \\
-  --controller-checkpoint "$POLICY" --planner risk_aware \\
-  --risk-checkpoint "$WM/checkpoints/research_risk_v1.json" \\
-  --profile ood_low_friction --episodes 5 --max-steps 300 \\
-  --horizon 10 --population 128 --elites 16 --iterations 4 --seed 45000 \\
+go2wm-run-mpc --model ensemble \
+  --world-model "$WM/checkpoints/research_ensemble_v1.pt" \
+  --controller-checkpoint "$POLICY" --planner risk_aware \
+  --risk-checkpoint "$WM/checkpoints/research_risk_v1.json" \
+  --profile ood_low_friction --episodes 5 --max-steps 300 \
+  --horizon 10 --population 128 --elites 16 --iterations 4 --seed 45000 \
   --output "$WM/outputs/research/mpc_risk_aware_ood_v1.json"
 ```
 

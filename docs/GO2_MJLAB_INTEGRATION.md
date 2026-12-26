@@ -58,7 +58,11 @@ Never append ground-truth-only values to model input by accident.
 
 ## Camera and modality
 
-The default Go2 flat task must not be assumed to contain a configured camera. If RGB/depth is part of the study, explicitly add a robot-mounted camera, specify resolution/FOV/pose/frame rate, and verify frame timestamps against simulation timestamps. Start with proprioception-only collection and add vision only after the numeric pipeline is stable. Do not label proprioception-only records as visual or multimodal.
+The pinned Go2 robot XML has no camera by default. The project adapter can optionally add an Mjlab CameraSensorCfg to robot/base_link; the default collection setting is 64×64 depth, with RGB optional, an 80-degree vertical FOV, and asynchronous sampling every five control steps. Camera frames are stored separately from transition-aligned state arrays with simulation timestamps. Invalid depth values are set to zero and paired with a binary depth_valid mask. This capture path is code-present but still requires a short camera-enabled run on the exact Kaggle/Mjlab runtime before it is called integration-verified.
+
+The collector also stores the pinned task's raw accelerometer and gyro sensor streams plus per-transition joint/base/contact/foot-site state. These are distinct from the 44-D planner observation and from privileged simulator ground truth. Verify the sensor frame, sign, scaling, and timestamp alignment before using them as physical sensor equivalents.
+
+The current JEPA implementation consumes numeric proprioceptive state. Recording depth frames does not automatically make the current JEPA visual or multimodal. A visual encoder/JEPA and image-conditioned planner context remain a separate extension after real depth capture has been verified.
 
 ## Phase 2 simulator inspection
 
@@ -76,3 +80,8 @@ Simulation-only inspection is not physical calibration. Calibration requires rea
 ## Phase 3 collection safety
 
 Use a fixed, verified locomotion controller during data generation. Do not use random actuator-space actions as a substitute for a locomotion policy. Begin with short episodes on flat ground; progressively introduce one randomization family at a time. Record all randomization values per episode. Keep nominal, randomized-ID and explicitly held-out OOD conditions identifiable in the manifest.
+
+
+## Implemented randomization controls
+
+The pinned adapter uses the Mjlab 1.6.0 domain-randomization API. In addition to the task's friction, encoder-bias and COM events, it can add startup events for physically consistent body mass/inertia scaling (dr.pseudo_inertia) and actuator PD-gain/effort-limit scaling (dr.pd_gains, dr.effort_limits). The collection profiles separate nominal, randomized training, low-friction OOD, COM-shift OOD, mass-scale OOD and actuator-shift OOD conditions. These events are code-configured; the realized model-array values and locomotion stability still need to be checked on the target runtime. See the pinned Mjlab 1.6.0 domain-randomization API: https://mujocolab.github.io/mjlab/v1.6.0/source/randomization.html.
