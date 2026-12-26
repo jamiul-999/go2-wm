@@ -34,6 +34,10 @@ Compare sequentially under matched inputs, episode splits and action horizons:
 
 Action conditioning is required for every planning model. Ensemble disagreement is not decision risk. Dreamer/RSSM, transformers, diffusion and object-centric models are deferred unless a demonstrated limitation justifies them.
 
+## Phase 1 on Kaggle
+
+Open [`notebooks/01_go2_phase1_kaggle.ipynb`](notebooks/01_go2_phase1_kaggle.ipynb) in Kaggle and follow [`docs/KAGGLE_PHASE1.md`](docs/KAGGLE_PHASE1.md). The notebook clones and records the official simulator revision, installs pinned dependencies, trains a Go2 velocity policy, and records a short checkpoint-backed rollout. Phase 1 is not complete until the Kaggle run and rollout have been inspected.
+
 ## Quick start
 1. Read [RESEARCH_DESIGN.md](docs/RESEARCH_DESIGN.md), [the phase plan](docs/PHASES_1_TO_5.md) and [the integration guide](docs/GO2_MJLAB_INTEGRATION.md).
 2. Set up the official simulator using its current upstream instructions. Pin the exact upstream commit and package versions.
