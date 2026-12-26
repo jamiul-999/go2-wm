@@ -53,6 +53,10 @@ pip install -e ".[dev,model]"
 
 The scripts intentionally do not invent a Unitree mjlab Python API. The simulator adapter is an explicit integration boundary because upstream APIs can change.
 
+## Phase 1 rollout format
+
+The checkpoint-backed recorder preserves the pilot keys and now additionally saves raw simulator ground truth, foot contact sensor values, foot poses, high-level twist commands, raw/clipped policy actions, processed joint targets, actuator controls, episode/timestep IDs and provenance. See [the rollout schema](docs/ROLLOUT_SCHEMA.md). The CLI currently records one episode per invocation; it is not yet the dataset-scale multi-episode collector.
+
 ## Dataset contract
 Each transition is action-conditioned and episode-aware:
 
