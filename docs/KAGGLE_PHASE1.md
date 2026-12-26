@@ -5,7 +5,7 @@ This is the operator guide for `notebooks/01_go2_phase1_kaggle.ipynb`.
 ## What the notebook does
 
 1. Checks that Kaggle assigned a CUDA GPU.
-2. Clones the official Unitree `unitree_rl_mjlab` repository and records its exact commit.
+2. Clones the official Unitree `unitree_rl_mjlab` repository if needed, fast-forwards the project repository if it is already present, and records the exact simulator commit.
 3. Installs the official pinned dependencies.
 4. Confirms that `Unitree-GO2-Flat` is registered.
 5. Trains a Go2 flat-ground velocity-tracking PPO policy (the upstream repository does not provide a verified pretrained checkpoint in this workflow).
@@ -29,11 +29,13 @@ Kaggle's available accelerators and weekly quotas can vary. The current Kaggle n
 
 ## Training budget
 
-The notebook defaults to:
+The notebook defaults to reusing `/kaggle/working/go2_phase1_artifacts/go2_policy.pt` when that checkpoint already exists. This avoids repeating the expensive training run when you are only updating or testing the recorder. Set `FORCE_RETRAIN = True` in the training cell only when you deliberately want to train a new controller.
+
+When no saved checkpoint exists (a fresh Kaggle session), the notebook trains with:
 - `NUM_ENVS = 256`
 - `MAX_ITERATIONS = 10001`
 
-This is a training run, not a quick installation check. It may take a substantial part of the available session. Keep the session active. The upstream Go2 PPO config saves checkpoints periodically under:
+A fresh training run is not a quick installation check. It may take a substantial part of the available session. Keep the session active. The upstream Go2 PPO config saves checkpoints periodically under:
 
 ```
 unitree_rl_mjlab/logs/rsl_rl/go2_velocity/<run_timestamp>/model_<iteration>.pt
