@@ -1,0 +1,109 @@
+# Implementation status and evidence
+
+**Audit base:** `68b244f1e3c44117d057af7ffa074503c89ebcf8` (working branch `codex/phase4-postphase8-alignment`).
+**Alignment branch:** `codex/research-proposal-alignment`.
+**Audit date:** 2026-12-27.
+**Evidence basis:** repository tree, README, phase plans/runbook, schemas, source files, tests and open PR #1. No Kaggle simulator was available to this audit; no new GPU or physical experiments are claimed.
+
+## Status vocabulary
+
+- **Implemented:** source/config/docs exist.
+- **Unit-tested:** automated tests cover the behavior.
+- **Integration-tested:** tested against the real dependent runtime.
+- **Experimentally validated:** a recorded experiment with inspected artifacts supports the claim.
+- **Unavailable:** depends on data/hardware/runtime not currently evidenced.
+
+A code path may be implemented without being tested or scientifically validated.
+
+## Sixteen-phase audit
+
+| Phase | Current evidence | Status | Gap / next action |
+|---|---|---|---|
+| 1 Simulator/PPO | Kaggle notebook, phase1 recorder, PPO checkpoint-backed rollout schema and provenance manifest. README explicitly says completion depends on inspected Kaggle run. | Implemented; experimental status unverified | Inspect actual checkpoint, run logs and rollout in Kaggle; verify pinned commit/hash. |
+| 2 Characterization | `phase2_characterize.py`, config exporter, Go2 integration docs and runbook. | Implemented; execution unverified | Export resolved runtime config and inspect physical/simulator parameter inventory. |
+| 3 Pilot protocol | Phase 3 collection script, NPZ schema, conversion and HDF5 episode writer. | Implemented; pilot artifacts referenced by handoff but not independently inspected here | Verify all 10 NPZ manifests, transition alignment, seed and metadata. |
+| 4 Large-scale collection | One-episode recorder and shell pilot loop; HDF5 writer rejects duplicate episode IDs. | Partial | No demonstrated resumable batched collector, 500–1,000 throughput/storage profile or append-only run manifest. |
+| 5 Multimodal/OOD dataset | 44-D actor proprioception and 3-D twist planning contract; ground-truth joint/base/contact fields partly retained; RGB/depth schema fields exist; low-friction and COM OOD configs. | Partial | Current task does not configure RGB/depth camera sensor; IMU-specific typed schema/stream alignment is not generalized; validate OOD parameter application and camera timestamps. |
+| 6 Deterministic baseline | `dynamics.py` trains state-delta + reward MLP, train-only normalization and validation selection; one/multi-step evaluator. | Implemented; tests/execution not evidenced in this audit | Run CPU fixture tests and compare metrics on frozen ID/OOD splits. |
+| 7 Probabilistic ensemble | `ensemble.py` Gaussian MLP members with episode bootstrap; returns member predictive variances and ensemble disagreement; interval coverage. | Implemented; experimental results referenced by user but not independently inspected | Preserve aleatoric and epistemic arrays separately in reports; add calibration curves/sharpness and shared-action matched evaluation. |
+| 8 JEPA | `jepa.py` online encoder, EMA target encoder, action-conditioned latent predictor, state-delta decoder and reward head. | Implemented numeric JEPA; not multimodal visual JEPA | No image encoder; add only after synchronized RGB/depth exists. Add matched action-sequence and multi-step evaluation. |
+| 9 Matched evaluation | Separate deterministic/ensemble/JEPA evaluators and comparison script exist. | Partial | Evaluators do not yet provide a single common identical initial-state/action-sequence harness; visual representation evaluation absent. |
+| 10 Planning protocol | `planning.py` generates candidate sequences and open-loop scores model-predicted rewards. | Implemented offline candidate scoring | Not CEM and not closed-loop MPC; no MuJoCo execution/reobserve/replan loop. |
+| 11 Simulator oracle | `phase8_mjlab_adapter.py` replays prefixes and each candidate; source/candidate normalized state errors are returned. JSONL runner resumes by decision ID and rejects bad costs/replay errors. | Implemented; integration gate unverified | Adapter previously passed RL config object without dataclass conversion and stepped env inside inference mode. Config/inference fixes are applied in this branch. Nonzero-prefix replay still must run in pinned Kaggle runtime. |
+| 12 Regret/epsilon | Finite-set regret can be derived from selected candidate cost and minimum candidate cost; oracle attachment rejects incomplete coverage by default. | Partial | Epsilon is currently supplied as a fixed CLI value; automate/document validation-only selection and store its provenance. Generate separate planner labels for ensemble and JEPA. |
+| 13 Risk estimator | `risk.py` uses pre-decision score margin/cost spread/uncertainty features; validation-selected probability threshold; episode split grouping. | Partial | Metrics omit AUPRC, reliability/calibration curve, FPR/FNR and richer threshold diagnostics; no predicted constraint proximity feature; epsilon selection not validation-driven by default. |
+| 14 Closed-loop CEM-MPC | No sequential CEM planner was found. | Not implemented | Implement CEM candidate optimizer and simulator execute-first-segment/reobserve/replan loop. |
+| 15 Risk-aware MPC/OOD/ablations | `phase10_intervention.py` compares offline finite-candidate standard, uncertainty and risk fallback. Domain configs include low-friction and COM shift. | Partial | Offline analysis is not closed-loop intervention; no full mass/actuator/sensor/disturbance suite or modality ablations; six requested controller comparisons not all implemented. |
+| 16 Real data/sim-to-real | QuadSLAM ROS1 extraction/import and state-only transfer pipeline; docs warn about absent verified command stream. | Software implemented; data/hardware validation unavailable | Verify bag/message provenance and state alignment; no valid real counterfactual regret from passive logs; no physical Go2 deployment evidenced. |
+
+## Specific audit findings
+
+### Existing working assets to preserve
+- Phase 1 Kaggle notebook, PPO checkpoint and rollout outputs.
+- Phase 3 pilot rollout NPZ files and manifests.
+- Planning-compatible 44-D state / 3-D twist / 45-D delta-plus-reward contract.
+- Existing split manifest (including the frozen pilot split) and HDF5 shards.
+- Deterministic, Gaussian ensemble and numeric JEPA checkpoints.
+- Oracle decision JSONL, completed oracle records, diagnostics and evaluation reports.
+- PR #1 changes and its open review history.
+
+Do not regenerate or overwrite these artifacts merely to make a clean demo.
+
+### Oracle adapter corrections in this branch
+- Convert dataclass RL config with `dataclasses.asdict`; retain fallback handling for dict-like/ordinary objects.
+- Restrict `torch.inference_mode()` to policy forward and action clipping.
+- Clone the policy action before calling `env.step`.
+- Environment creation/reset and simulator stepping remain outside inference mode.
+
+These are source-level fixes only. They have **not** been executed against the pinned Kaggle Mjlab runtime in this audit. A timestep-zero smoke test is insufficient; run at least one nonzero-prefix replay and verify source replay plus every candidate replay error before producing trusted labels.
+
+### Known implementation limitations
+- HDF5 schema version is currently hard-coded to `1.0`; optional fields are enumerated rather than a general modality registry.
+- Converter uses actor observation with embedded command removed as model state; critic observation is stored as ground-truth audit field. This separation must remain explicit.
+- Current Go2 rollout video is not a synchronized RGB/depth sensor dataset.
+- JEPA is numeric/proprioceptive and its evaluation currently reports one-step state/reward errors.
+- Candidate generation is random shooting/open-loop scoring; it is not CEM-MPC.
+- Phase 10 is offline candidate-set intervention, not sequential simulator control.
+- Risk classifier currently reports AUROC/Brier/basic classification metrics, but not full AUPRC/reliability/FPR/FNR analysis.
+- Real-data code is a conditional state-transfer path; no synchronized action command stream or physical robot experiment is evidenced.
+
+## Test and experiment record
+
+| Check | Result |
+|---|---|
+| Repository tests at audit base | Not run in this execution environment; no checkout/runtime execution performed. Existing test files cover episode validation/splits, HDF5 roundtrip, candidate generation/scoring and feature leakage invariance. |
+| Oracle adapter import/runtime | Not run; pinned Unitree Mjlab environment unavailable here. |
+| Nonzero-prefix replay | Not run; mandatory Kaggle manual gate. |
+| GPU training / CEM / risk experiments | Not run in this audit. |
+| Real Go2 / physical deployment | Unavailable without robot access and a safety protocol. |
+
+## Manual Kaggle experiments required
+
+1. Restore the exact PPO checkpoint and simulator checkout; verify checkpoint SHA-256 and simulator Git commit against each rollout manifest.
+2. Run one oracle decision with prefix length zero and at least two decisions with prefix length greater than zero (preferably substantially greater than one control step).
+3. Confirm source replay and all per-candidate replay errors are below the predeclared tolerance; investigate rather than relax tolerance if not.
+4. Complete train, validation, test-ID and test-OOD oracle batches with resume enabled; audit exact ID coverage and diagnostics.
+5. Run matched ensemble and JEPA candidate scoring/oracle labels separately.
+6. Train/evaluate risk model with validation-only epsilon and probability threshold; report ID and OOD metrics.
+7. Run GPU training and throughput/storage profile before scaling collection.
+8. Only after those pass, run sequential CEM-MPC and risk-aware interventions in MuJoCo.
+
+## Hardware/data-dependent work unavailable here
+
+- Physical Go2 data capture, real-time control, physical closed-loop MPC and hardware safety evaluation.
+- Real counterfactual costs/regret for unexecuted actions from passive logs.
+- RGB/depth experiments until the selected Go2 task exposes a real synchronized camera stream and camera configuration.
+- Full 500–1,000 episode collection and GPU training; these require a compatible Kaggle/Colab session and measured resource budget.
+
+## Reproducible local checks
+
+From repository root with the project installed:
+
+```bash
+python -m pip install -e ".[dev,model]"
+pytest -q
+python -m compileall -q src scripts
+ruff check src scripts tests
+```
+
+These checks are not reported as passed by this document. Record exact output and environment when run.
