@@ -4,16 +4,25 @@ import pytest
 import h5py
 
 from go2_wm.phase11 import (
-    project_sim_state, compose_real_state, import_real_npz, prepare_sim_shard,
+    compose_sim_state, compose_real_state, import_real_npz, prepare_sim_shard,
 )
 
 
-def test_project_sim_state_selects_shared_physical_features():
-    x = np.arange(3*44, dtype=np.float32).reshape(3, 44)
-    y = project_sim_state(x)
-    assert y.shape == (3, 30)
-    assert np.array_equal(y[:, :6], x[:, :6])
-    assert np.array_equal(y[:, 6:], x[:, 8:32])
+def test_compose_sim_state_converts_world_gyro_and_reorders_joints():
+    from go2_wm.phase11 import CANONICAL_JOINT_NAMES
+    n = 2
+    # Entity order is deliberately reversed to exercise name-based reordering.
+    names = list(reversed(CANONICAL_JOINT_NAMES))
+    q = np.tile(np.arange(12, dtype=np.float32), (n,1))
+    dq = q + 10
+    pose = np.tile([0,0,0,1,0,0,0], (n,1)).astype(np.float64)
+    vel = np.tile([0,0,0,1,2,3], (n,1)).astype(np.float64)
+    s = compose_sim_state(pose, vel, q, dq, names)
+    assert s.shape == (n,30)
+    assert np.allclose(s[:,0:3], [1,2,3])
+    assert np.allclose(s[:,3:6], [0,0,-1])
+    expected_order = [names.index(name) for name in CANONICAL_JOINT_NAMES]
+    assert np.array_equal(s[:,6:18], q[:,expected_order])
 
 
 def test_compose_real_state_feature_order_and_validation():
@@ -62,8 +71,22 @@ def test_prepare_sim_shard_preserves_episode_ids_and_projects(tmp_path):
         g.create_dataset("obs", data=obs)
         g.create_dataset("next_obs", data=obs+1)
         g.attrs["metadata_json"] = json.dumps({"control_dt_seconds": .02})
+    # The simulator projection requires raw physical fields and the recorded joint order.
+    with h5py.File(src, "a") as f:
+        g=f["episodes/ep1"]
+        n=5
+        g.create_dataset("ground_truth_base_pose_w", data=np.tile([0,0,0,1,0,0,0],(n,1)))
+        g.create_dataset("ground_truth_base_velocity_w", data=np.tile([0,0,0,1,2,3],(n,1)))
+        g.create_dataset("ground_truth_joint_pos", data=np.zeros((n,12)))
+        g.create_dataset("ground_truth_joint_vel", data=np.zeros((n,12)))
+        g.create_dataset("next_ground_truth_base_pose_w", data=np.tile([0,0,0,1,0,0,0],(n,1)))
+        g.create_dataset("next_ground_truth_base_velocity_w", data=np.tile([0,0,0,1,2,3],(n,1)))
+        g.create_dataset("next_ground_truth_joint_pos", data=np.ones((n,12)))
+        g.create_dataset("next_ground_truth_joint_vel", data=np.ones((n,12)))
+        g.attrs["metadata_json"] = json.dumps({"control_dt_seconds": .02,
+            "joint_names_entity_order": __import__("go2_wm.phase11",fromlist=["CANONICAL_JOINT_NAMES"]).CANONICAL_JOINT_NAMES})
     result = prepare_sim_shard(src, dst)
     assert result["episodes"] == 1
     with h5py.File(dst, "r") as f:
         assert f["episodes/ep1/obs"].shape == (5,30)
-        assert np.array_equal(f["episodes/ep1/obs"][:,6:], np.arange(5*44).reshape(5,44)[:,8:32])
+        assert np.allclose(f["episodes/ep1/obs"][:, :6], np.tile([1,2,3,0,0,-1],(5,1)))
