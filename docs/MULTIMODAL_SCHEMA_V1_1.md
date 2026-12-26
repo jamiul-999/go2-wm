@@ -11,6 +11,7 @@ Schema 1.1 extends the episode-oriented HDF5 format without changing required tr
 | IMU angular velocity | `imu_gyro` | `imu_timestamps` | `[N_imu, 3]` |
 | RGB camera | `rgb` | `rgb_timestamps` | `[N_rgb, H, W, C]` or encoded frames |
 | Depth camera | `depth` | `depth_timestamps` | `[N_depth, H, W]` |
+| Depth validity | `depth_valid` | shares `depth_timestamps` | same shape as `depth`, uint8/bool |
 | Contact state | `contact_state` | `contact_timestamps` | `[N_contact, ...]` |
 | Contact force | `contact_force` | `contact_timestamps` | `[N_contact, 3]` |
 
@@ -33,3 +34,13 @@ Schema 1.1 extends the episode-oriented HDF5 format without changing required tr
 4. RGB/depth must come from configured simulator sensors, not the rollout MP4.
 5. Preserve timestamp clock domain and units. The schema does not itself synchronize clocks.
 6. Do not synthesize fake visual data to fill an unavailable camera stream.
+
+## Pinned Go2 collection implementation
+
+The project adapter can add a 64×64 body-mounted camera to the pinned Go2
+`base_link` at collection time; by default it samples asynchronously every
+five control steps. Depth-only capture is the storage-conscious option. RGB is
+optional. Invalid depth pixels are encoded as zero with a binary `depth_valid`
+mask. The stock task's existing MuJoCo accelerometer and gyro are captured as
+`imu_accel` and `imu_gyro` streams at the control clock. Coordinate frame and
+units must be verified before comparing against physical sensors.

@@ -13,10 +13,13 @@ checkpoints, or completed oracle records.
 - The planner model state is 44-D (actor observation indices `[0:6] + [9:47]`).
   The planner action is the 3-D high-level body-frame twist
   `[vx, vy, yaw_rate]`. PPO motor actions are stored separately.
-- The stock Go2 flat task exposes proprioceptive state and the foot contact
-  sensor used by the project. It does **not** currently configure an RGB/depth
-  camera. The collector therefore records no visual stream; it never fabricates
-  images to satisfy a multimodal schema.
+- The stock Go2 flat task has no camera in its robot XML. The project collector
+  can add an optional body-mounted 64×64 RGB/depth camera through the pinned
+  Mjlab CameraSensor API. Camera capture is opt-in and never fabricated.
+- Raw accelerometer/gyro values, foot contact/air-time signals and simulator
+  ground truth are stored separately from the 44-D planner observation.
+- Camera frames are timestamped asynchronous streams. Invalid depth pixels are
+  stored as zero with a separate binary `depth_valid` mask.
 
 ## Install the project into the already-running Kaggle environment
 
@@ -46,7 +49,8 @@ export MANIFEST=$WM/outputs/research/go2_research_v1.manifest.jsonl
 python $WM/scripts/phase4_collect_mjlab.py \\
   --simulator-root "$PWD" --checkpoint "$POLICY" \\
   --output "$SHARD" --manifest "$MANIFEST" \\
-  --profile train_randomized --episodes 10 --steps 1000 --seed 20000
+  --profile train_randomized --episodes 10 --steps 1000 --seed 20000 \
+  --camera-depth --camera-size 64 --camera-interval 5
 ```
 
 Inspect elapsed time, HDF5 size, transitions per second, simulator stability,
@@ -81,7 +85,14 @@ it under its stable ID after the arrays and metadata are flushed. If a process
 stops after the HDF5 commit but before the JSONL manifest append, the next
 resumable run repairs the missing manifest row from HDF5 metadata.
 
-## Validate and split by episode
+## Profile storage before scaling, then validate and split by episode
+
+```bash
+go2wm-profile-dataset --shard "$SHARD" --target-episodes 500 \
+  --target-steps-per-episode 1000 \
+  --output "$WM/outputs/research/storage_profile_v1.json"
+```
+
 
 ```bash
 go2wm-validate --shard "$SHARD"
@@ -150,7 +161,8 @@ Example for the ensemble on the training split:
 go2wm-plan-decisions --shard "$SHARD" \\
   --checkpoint "$WM/checkpoints/research_ensemble_v1.pt" \\
   --model ensemble --split "$WM/outputs/research/go2_research_split_v1.json" \\
-  --split-name train --candidates 16 --horizon 10 --stride 100 \\
+  --split-name train --candidates 16 --horizon 10 --stride 100 \
+  --candidate-generator cem --elites 4 --iterations 3 \\
   --output "$WM/outputs/research/ensemble_train_decisions_v1.jsonl"
 
 python "$WM/scripts/phase8_run_oracle_jsonl.py" \\
@@ -235,10 +247,12 @@ before interpreting its performance.
 
 ## Scope boundaries
 
-- RGB/depth capture is not implemented because the pinned stock Go2 task does
-  not configure a camera sensor. A later visual dataset requires a verified
-  camera configuration, renderer API, timestamps, and capture integration.
-- The numeric JEPA model is not a visual JEPA.
+- Opt-in RGB/depth stream capture has been implemented against the documented
+  pinned Mjlab CameraSensor API, but it has **not yet been executed on the user's
+  exact Kaggle runtime**. Treat it as integration-unverified until a short
+  camera-enabled simulator smoke episode passes there.
+- The current JEPA implementation remains numeric/proprioceptive, not a visual
+  JEPA; raw depth/RGB capture does not mean a visual model has been trained.
 - A simulator oracle over a finite candidate set is not global action optimality.
 - The generic MPC code becomes simulator-integrated only when run through this
   pinned adapter in Kaggle; passing CI does not prove that integration.
