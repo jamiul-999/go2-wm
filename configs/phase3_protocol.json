@@ -1,0 +1,37 @@
+{
+  "protocol_version": "1.0",
+  "platform": "Unitree Go2 in unitree_rl_mjlab",
+  "task": "Unitree-GO2-Flat",
+  "control_rate_hz": 50,
+  "model_observation": {
+    "source": "actor observation",
+    "construction": "concatenate actor observation [0:6] and [9:end]; remove embedded high-level command [6:9]",
+    "expected_dimension": 44
+  },
+  "planner_action": {
+    "source": "command_twist",
+    "fields": [
+      "vx",
+      "vy",
+      "yaw_rate"
+    ],
+    "units": [
+      "m/s",
+      "m/s",
+      "rad/s"
+    ],
+    "dimension": 3
+  },
+  "low_level_controller": {
+    "source": "policy_action_raw",
+    "dimension": 12,
+    "role": "fixed PPO controller output; audit only"
+  },
+  "target": {
+    "state": "next model observation minus current model observation",
+    "reward": "simulator scalar reward"
+  },
+  "split_policy": "whole episodes only; ID train/validation/test and separately predeclared OOD test",
+  "ood_policy": "OOD ranges and episode IDs must be declared before OOD collection; no retrospective OOD designation",
+  "seed_policy": "seed Python, NumPy and PyTorch before environment construction"
+}
