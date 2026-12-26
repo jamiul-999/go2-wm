@@ -6,6 +6,7 @@ The adapter deliberately refuses replay when provenance or source-state alignmen
 """
 from __future__ import annotations
 import os,random,subprocess,hashlib
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
 import numpy as np
 import torch
@@ -49,7 +50,8 @@ def _make(context):
     wrapped=RslRlVecEnvWrapper(env,clip_actions=rl_cfg.clip_actions)
     obs,_=env.reset(seed=seed)
     runner_cls=load_runner_cls(task) or MjlabOnPolicyRunner
-    runner=runner_cls(wrapped,vars(rl_cfg) if hasattr(rl_cfg,"__dict__") else rl_cfg,device=device)
+    runner_cfg=asdict(rl_cfg) if is_dataclass(rl_cfg) else (vars(rl_cfg) if hasattr(rl_cfg,"__dict__") else rl_cfg)
+    runner=runner_cls(wrapped,runner_cfg,device=device)
     runner.load(str(ckpt.resolve()),load_cfg={"actor":True},strict=True,map_location=device)
     policy=runner.get_inference_policy(device=device)
     term=env.command_manager.get_term("twist")
@@ -69,11 +71,14 @@ def _step(env,policy,term,rl_cfg,obs,command,freeze):
     actor[0,6:9]=cmd
     phase=(env.episode_length_buf[0].float()*env.step_dt)%0.6/0.6
     actor[0,9]=torch.sin(2*torch.pi*phase);actor[0,10]=torch.cos(2*torch.pi*phase)
+    # Inference mode is restricted to the policy forward pass. MuJoCo/Mjlab
+    # stepping may update tensors that must remain ordinary mutable tensors.
     with torch.inference_mode():
         action=policy(td)
         if rl_cfg.clip_actions is not None:
             clip=float(rl_cfg.clip_actions);action=torch.clamp(action,-clip,clip)
-        nxt,reward,terminated,truncated,_=env.step(action)
+        action=action.clone()
+    nxt,reward,terminated,truncated,_=env.step(action)
     return nxt,float(reward[0].detach().cpu()),bool(terminated[0].detach().cpu()),bool(truncated[0].detach().cpu())
 
 def _one_replay(context,prefix,target,scale,candidates):
