@@ -1,0 +1,31 @@
+# Copy this file to a run-specific config and fill in values from the pinned
+# simulator checkout. Do not assume the example task settings are universal.
+project:
+  name: go2-world-model-reliability
+  seed: 2026
+  simulator: unitree_rl_mjlab
+  simulator_commit: "FILL_IN_EXACT_GIT_COMMIT"
+  task_id: "Unitree-GO2-Flat"
+  controller_checkpoint: "FILL_IN_CHECKPOINT_PATH_OR_IDENTIFIER"
+  controller_sha256: "FILL_IN_SHA256"
+
+collection:
+  num_episodes: 10
+  max_episode_steps: 1000
+  control_hz: 50
+  save_ground_truth: true
+  save_rgb: false
+  save_depth: false
+  output_dir: outputs/go2_pilot
+
+splits:
+  train: 0.70
+  validation: 0.15
+  test_id: 0.15
+  seed: 2026
+
+# Explicitly document actual values used by the pinned task/config.
+domain_randomization:
+  enabled: false
+  parameters: {}
+  ood_definition: "Define held-out ranges before collection; do not infer them post hoc."
