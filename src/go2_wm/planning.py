@@ -9,10 +9,55 @@ from .dynamics import DynamicsMLP
 from .ensemble import GaussianDynamicsMLP
 from .jepa import Encoder,Predictor,Decoder
 
+def validate_planning_checkpoint(kind, payload):
+    """Fail closed unless a checkpoint matches the simulator-oracle planning contract."""
+    if kind not in ("mlp", "ensemble", "jepa"):
+        raise ValueError("kind must be mlp, ensemble or jepa")
+    obs_dim = int(payload.get("obs_dim", -1))
+    action_dim = int(payload.get("action_dim", -1))
+    if obs_dim != 44:
+        raise ValueError(
+            f"Incompatible {kind} checkpoint: obs_dim={obs_dim}, expected 44. "
+            "Phase 8 extracts actor observation indices [0:6] + [9:end]. "
+            "Convert the saved rollout NPZ episodes to the 44-D planning schema; "
+            "do not pass the 47-D full actor-observation checkpoint directly."
+        )
+    if action_dim != 3:
+        raise ValueError(f"Incompatible {kind} checkpoint: action_dim={action_dim}, expected 3.")
+    if kind in ("mlp", "ensemble"):
+        input_dim = int(payload.get("input_dim", -1))
+        target_dim = int(payload.get("target_dim", -1))
+        if input_dim != obs_dim + action_dim:
+            raise ValueError(f"Incompatible {kind} checkpoint: input_dim={input_dim}, expected {obs_dim + action_dim}.")
+        if target_dim != obs_dim + 1:
+            raise ValueError(
+                f"Incompatible {kind} checkpoint: target_dim={target_dim}, expected {obs_dim + 1} "
+                "(44 next-state deltas plus a separately predicted scalar reward). "
+                "A state-only output cannot be used by this reward-based MPC scorer."
+            )
+        if payload.get("target_schema") not in (None, "state_delta_plus_scalar_reward"):
+            raise ValueError(f"Unsupported target_schema={payload.get('target_schema')!r}.")
+        for key, expected in (("x_mean", input_dim), ("x_std", input_dim),
+                              ("y_mean", target_dim), ("y_std", target_dim)):
+            if np.asarray(payload.get(key, [])).shape != (expected,):
+                raise ValueError(f"Checkpoint {key} must have shape ({expected},).")
+        if kind == "ensemble" and not payload.get("models"):
+            raise ValueError("Ensemble checkpoint contains no member models.")
+    else:
+        for key in ("obs_mean", "obs_std"):
+            if np.asarray(payload.get(key, [])).shape != (obs_dim,):
+                raise ValueError(f"JEPA checkpoint {key} must have shape ({obs_dim},).")
+        for key in ("action_mean", "action_std"):
+            if np.asarray(payload.get(key, [])).shape != (action_dim,):
+                raise ValueError(f"JEPA checkpoint {key} must have shape ({action_dim},).")
+    return True
+
+
 class WorldModelPredictor:
     def __init__(self,kind,checkpoint,device=None):
         self.kind=kind; self.device=device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.p=torch.load(checkpoint,map_location="cpu",weights_only=False)
+        validate_planning_checkpoint(kind, self.p)
         if kind=="mlp":
             p=self.p; self.model=DynamicsMLP(p["input_dim"],p["target_dim"],p["hidden"]).to(self.device)
             self.model.load_state_dict(p["state_dict"]); self.model.eval()
@@ -27,7 +72,7 @@ class WorldModelPredictor:
             self.decoder=Decoder(p["latent_dim"],p["obs_dim"]).to(self.device); self.decoder.load_state_dict(p["decoder"])
             self.encoder.eval(); self.predictor.eval(); self.decoder.eval()
         else: raise ValueError("kind must be mlp, ensemble or jepa")
-        self.obs_dim=int(self.p["obs_dim"]); self.action_dim=3
+        self.obs_dim=int(self.p["obs_dim"]); self.action_dim=int(self.p["action_dim"])
     def predict(self,obs,action):
         o=np.asarray(obs,dtype=np.float32); a=np.asarray(action,dtype=np.float32)
         if o.ndim==1:o=o[None,:]
@@ -46,14 +91,22 @@ class WorldModelPredictor:
         with torch.no_grad():
             if self.kind=="mlp":
                 y=self.model(xt).cpu().numpy()*p["y_std"]+p["y_mean"]
+                if y.shape[1] != self.obs_dim + 1:
+                    raise RuntimeError(f"MLP emitted {y.shape[1]} targets; expected {self.obs_dim + 1}.")
                 return y[:,:self.obs_dim],y[:,-1],np.zeros(len(o),dtype=np.float32)
             means=[]; vars=[]
             for m in self.models:
                 mu,lv=m(xt); means.append(mu.cpu().numpy()*p["y_std"]+p["y_mean"]); vars.append(np.exp(lv.cpu().numpy())*np.square(p["y_std"]))
         z=np.stack(means); v=np.stack(vars); mean=z.mean(0); uncertainty=np.mean(v,axis=(0,2))+np.mean(z.var(0),axis=1)
+        if mean.shape[1] != self.obs_dim + 1:
+            raise RuntimeError(f"Ensemble emitted {mean.shape[1]} targets; expected {self.obs_dim + 1}.")
         return mean[:,:self.obs_dim],mean[:,-1],uncertainty
 
 def make_candidates(base,n=128,horizon=10,seed=2026):
+    if n < 2:
+        raise ValueError("At least two candidate sequences are required to measure a ranking margin.")
+    if horizon < 1:
+        raise ValueError("horizon must be at least one.")
     rng=np.random.default_rng(seed); bounds=np.array([[-.5,1.0],[-.5,.5],[-.5,.5]],np.float32)
     c=rng.uniform(bounds[:,0],bounds[:,1],size=(n,horizon,3)).astype(np.float32)
     if base is not None:
@@ -121,15 +174,36 @@ def main_generate():
     p.add_argument("--horizon",type=int,default=10); p.add_argument("--stride",type=int,default=25); p.add_argument("--seed",type=int,default=2026)
     a=p.parse_args(); print(json.dumps(generate_decisions(a.shard,a.checkpoint,a.model,a.output,a.split,a.split_name,a.candidates,a.horizon,a.stride,a.seed),indent=2))
 def main_attach():
-    p=argparse.ArgumentParser(); p.add_argument("--decisions",required=True); p.add_argument("--oracle",required=True); p.add_argument("--output",required=True)
-    a=p.parse_args(); oracle={}
-    with open(a.oracle) as f:
-        for line in f:
-            if line.strip():
-                r=json.loads(line); oracle[r["decision_id"]]=r
-    out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True); n=0
-    with open(a.decisions) as src,out.open("w") as dst:
-        for line in src:
-            r=json.loads(line); q=oracle.get(r["decision_id"])
-            if q is not None: r["oracle"]=q; dst.write(json.dumps(r)+"\n"); n+=1
-    print(json.dumps({"output":str(out),"labeled_decisions":n},indent=2))
+    p=argparse.ArgumentParser()
+    p.add_argument("--decisions",required=True); p.add_argument("--oracle",required=True); p.add_argument("--output",required=True)
+    p.add_argument("--allow-partial",action="store_true",
+                   help="Explicitly allow missing oracle rows; complete labels are required by default.")
+    a=p.parse_args()
+    decisions=[json.loads(line) for line in Path(a.decisions).read_text().splitlines() if line.strip()]
+    oracle={}
+    for line in Path(a.oracle).read_text().splitlines():
+        if not line.strip(): continue
+        row=json.loads(line); did=row["decision_id"]
+        if did in oracle: raise ValueError(f"Duplicate oracle decision_id: {did}")
+        oracle[did]=row
+    decision_ids=[r["decision_id"] for r in decisions]
+    if len(set(decision_ids)) != len(decision_ids):
+        raise ValueError("Decision file contains duplicate decision_id values.")
+    missing=sorted(set(decision_ids)-set(oracle))
+    extra=sorted(set(oracle)-set(decision_ids))
+    if extra:
+        raise ValueError(f"Oracle file contains {len(extra)} IDs absent from decisions; first: {extra[:5]}")
+    if missing and not a.allow_partial:
+        raise ValueError(
+            f"Oracle coverage incomplete: {len(missing)}/{len(decisions)} decisions are unlabeled. "
+            "Complete the oracle run or pass --allow-partial deliberately."
+        )
+    rows=[]
+    for row in decisions:
+        result=oracle.get(row["decision_id"])
+        if result is not None:
+            row["oracle"]=result; rows.append(row)
+    out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text("".join(json.dumps(row)+"\n" for row in rows))
+    print(json.dumps({"output":str(out),"labeled_decisions":len(rows),
+                      "missing_decisions":len(missing),"complete":not missing},indent=2))
