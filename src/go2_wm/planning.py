@@ -102,6 +102,7 @@ def generate_decisions(shard,checkpoint,kind,output,split_file=None,split_name="
                     "oracle_context":{"seed":meta.get("seed"),"task":meta.get("task"),
                         "simulator_git_commit":meta.get("simulator_git_commit"),
                         "controller_checkpoint":meta.get("controller_checkpoint") or meta.get("checkpoint"),
+                        "checkpoint_sha256":meta.get("checkpoint_sha256"),
                         "domain_randomization_overrides":meta.get("domain_randomization_overrides",{}),
                         "replay_prefix_commands":actions[:t].tolist(),
                         "initial_model_observation":obs[t].tolist(),
