@@ -168,6 +168,25 @@ python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
 
 Proceed only if the replay error is at or below the configured threshold and the state-reconstruction gate passes. If it fails, stop; do not raise the tolerance just to obtain labels.
 
+A timestep-zero replay does **not** test prefix reconstruction. Run a second smoke test using a decision whose recorded timestep is nonzero. With this hand-off's `--stride 100` generation, decision row index 1 is expected to be timestep 100 in the first episode; verify that in the JSONL before running:
+
+~~~bash
+python - <<'PY'
+import json
+p="/kaggle/working/go2-wm/outputs/phase8/decisions_test_id.jsonl"
+rows=[json.loads(x) for x in open(p) if x.strip()]
+print([(i, r["decision_id"], r["timestep"], len(r["oracle_context"]["replay_prefix_commands"]))
+       for i, r in enumerate(rows[:3])])
+assert len(rows) > 1 and rows[1]["timestep"] > 0
+PY
+python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
+  --decisions "$GO2_WM_DIR/outputs/phase8/decisions_test_id.jsonl" \
+  --output "$GO2_WM_DIR/outputs/phase8/oracle_test_id_nonzero_smoke.jsonl" \
+  --start 1 --stop 2
+~~~
+
+Both the original source replay and every candidate replay must pass. Record the nonzero prefix length and all replay errors. Do not start the full oracle batch unless both smoke tests pass.
+
 After the smoke test passes, finish the oracle records for each group. The runner resumes from existing decision IDs, so it is safe to call again with the full range:
 
 ~~~bash
@@ -196,7 +215,7 @@ The labels are finite-candidate regret against the best simulator-tested candida
 
 ## Phases 9–10 — risk recognition and offline intervention
 
-Choose the high-regret threshold epsilon in simulator-cost units based on a predeclared practical tolerance or validation-only analysis. Do not blindly keep the CLI's default 0.1 without checking the scale of your simulator costs.
+By default, epsilon is the 90th percentile of validation-episode finite-set regret. This threshold is selected without looking at test-ID or test-OOD labels. A fixed --epsilon is allowed only if it was pre-registered independently of test results.
 
 ~~~bash
 go2wm-train-risk train \
