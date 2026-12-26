@@ -9,7 +9,10 @@ import h5py
 import numpy as np
 
 REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
-OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps", "timestamps")
+OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps", "timestamps",
+            "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
+            "next_ground_truth_joint_pos", "next_ground_truth_joint_vel", "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
+            "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w")
 
 
 def _json_default(value):
