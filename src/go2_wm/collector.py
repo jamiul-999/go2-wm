@@ -64,6 +64,8 @@ _OPTIONAL_TRANSITIONS = {
     "imu_accel": "imu_accel",
     "imu_gyro": "imu_gyro",
     "imu_timestamps": "imu_timestamp",
+    "observation_timestamps": "planner_observation_timestamp",
+    "next_observation_timestamps": "next_planner_observation_timestamp",
 }
 
 

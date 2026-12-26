@@ -33,6 +33,7 @@ OPTIONAL = (
     "next_foot_last_air_time", "next_foot_current_contact_time",
     "next_foot_last_contact_time", "next_foot_site_pose_w", "next_foot_site_velocity_w",
     "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps",
+    "observation_timestamps", "next_observation_timestamps",
     "contact_state", "contact_force", "contact_timestamps",
 )
 
@@ -119,6 +120,11 @@ def validate_episode(record: Mapping[str, object]) -> int:
                 raise ValueError(f"{timestamp_key} is present but empty")
             if len(timestamps) > 1 and np.any(np.diff(timestamps) <= 0):
                 raise ValueError(f"{timestamp_key} must be strictly increasing")
+    for timestamp_key in ("observation_timestamps", "next_observation_timestamps"):
+        if timestamp_key in record:
+            timestamps = _array(record[timestamp_key], timestamp_key).reshape(-1)
+            if len(timestamps) != n or np.any(np.diff(timestamps) < 0):
+                raise ValueError(f"{timestamp_key} must be non-decreasing with one value per transition")
     for key in ("imu_accel", "imu_gyro", "contact_force"):
         if key in record and (
             np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3
@@ -193,7 +199,8 @@ def write_episode(
                 )
             v11_fields = {
                 "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps",
-                "depth_timestamps", "contact_state", "contact_force", "contact_timestamps",
+                "depth_timestamps", "observation_timestamps", "next_observation_timestamps",
+                "contact_state", "contact_force", "contact_timestamps",
             }
             version = "1.1" if v11_fields.intersection(record) else "1.0"
             previous = str(h5.attrs.get("schema_version", version))

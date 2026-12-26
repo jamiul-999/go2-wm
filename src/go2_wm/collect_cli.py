@@ -13,6 +13,8 @@ def profile_overrides(profile: str) -> dict:
     fixed_kp = [1.0, 1.0]
     fixed_kd = [1.0, 1.0]
     fixed_effort = [1.0, 1.0]
+    if profile in ("ood_sensor_noise", "ood_observation_delay", "ood_joint_position_dropout"):
+        profile = "nominal"
     if profile == "nominal":
         return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
                 "base_com_ranges": fixed_com, "body_mass_log_scale_range": fixed_mass,
@@ -47,6 +49,19 @@ def profile_overrides(profile: str) -> dict:
                 "actuator_effort_scale_range": [0.75, 0.75]}
     raise ValueError(f"Unknown collection profile: {profile}")
 
+def sensor_profile_overrides(profile: str) -> dict:
+    """Independent planner sensor OOD profiles; PPO observations remain clean."""
+    if profile == "ood_sensor_noise":
+        return {"planner_gyro_noise_std": 0.015,
+                "planner_joint_position_noise_std": 0.003,
+                "planner_joint_velocity_noise_std": 0.03}
+    if profile == "ood_observation_delay":
+        return {"planner_observation_delay_steps": 3}
+    if profile == "ood_joint_position_dropout":
+        return {"planner_dropout_modalities": ("joint_position",)}
+    return {}
+
+
 def command_schedule_factory(spec: dict, command_interval: int):
     """Build deterministic piecewise-constant body-frame twist commands."""
     rng = np.random.default_rng(int(spec["seed"]))
@@ -69,7 +84,8 @@ def main() -> None:
     parser.add_argument("--task", default="Unitree-GO2-Flat")
     parser.add_argument("--profile", choices=[
         "nominal", "train_randomized", "ood_low_friction", "ood_com_shift",
-        "ood_mass_scale", "ood_actuator_shift",
+        "ood_mass_scale", "ood_actuator_shift", "ood_sensor_noise",
+        "ood_observation_delay", "ood_joint_position_dropout",
     ], default="train_randomized")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--steps", type=int, default=1000)
@@ -114,7 +130,8 @@ def main() -> None:
             domain_randomization_overrides=overrides, device=args.device,
             camera_depth=args.camera_depth, camera_rgb=args.camera_rgb,
             camera_width=args.camera_size, camera_height=args.camera_size,
-            camera_interval=args.camera_interval, camera_fovy=args.camera_fovy)
+            camera_interval=args.camera_interval, camera_fovy=args.camera_fovy,
+            **sensor_profile_overrides(args.profile))
     def schedule_factory(spec):
         return command_schedule_factory(spec, args.command_interval)
     result = collect_batch(adapter_factory, specs, args.output, schedule_factory,
@@ -123,7 +140,8 @@ def main() -> None:
         "simulator_git_commit_required": PINNED_UNITREE_COMMIT, "output": str(args.output),
         "camera": {"depth": args.camera_depth, "rgb": args.camera_rgb,
                    "size": args.camera_size, "interval": args.camera_interval,
-                   "fovy_degrees": args.camera_fovy}})
+                   "fovy_degrees": args.camera_fovy},
+        "planner_sensor_corruption": sensor_profile_overrides(args.profile)})
     print(json.dumps(result, indent=2))
 
 if __name__ == "__main__":
