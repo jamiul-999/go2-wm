@@ -45,8 +45,17 @@ The converter requires ground_truth__base_pose_w, ground_truth__base_velocity_w,
 Use the same simulator episodes and frozen episode split as Phases 5–10. The updated converter now preserves raw simulator pose, velocity and joint arrays. Reconvert the source rollout NPZ files before preparing this shard; if they lack the raw ground-truth keys, rerun the numeric rollout recorder with the existing PPO checkpoint (do not retrain PPO):
 
 ~~~bash
+mapfile -t NPZS < <(find outputs/phase3_id outputs/phase3_ood_low_friction -name go2_rollout.npz -type f | sort)
+IDS=()
+for f in "${NPZS[@]}"; do
+  if [[ "$f" == *phase3_ood_low_friction* ]]; then IDS+=("ood_$(basename "$(dirname "$f")")")
+  else IDS+=("id_$(basename "$(dirname "$f")")"); fi
+done
+go2wm-convert-rollouts --inputs "${NPZS[@]}" --output outputs/go2_episodes_phase11.h5 \
+  --episode-ids "${IDS[@]}"
+
 python -m go2_wm.phase11 prepare-sim \
-  --shard outputs/go2_episodes.h5 \
+  --shard outputs/go2_episodes_phase11.h5 \
   --output outputs/phase11/sim_shared_30d.h5
 
 python -m go2_wm.phase11 train-state \
