@@ -134,55 +134,159 @@ def score_candidates(predictor,obs,candidates):
     margin=float(scores[order[1]]-scores[order[0]]) if len(scores)>1 else 0.
     return order,scores,member_scores,margin
 
-def generate_decisions(shard,checkpoint,kind,output,split_file=None,split_name="test_id",n_candidates=128,horizon=10,stride=25,seed=2026):
-    out=Path(output)
+def generate_candidate_population(
+    predictor, obs, base_action, n_candidates=128, horizon=10, seed=2026,
+    generator="cem", elite_count=None, iterations=4,
+):
+    """Build the finite candidate set used by model selection and simulator oracle.
+
+    CEM is the research default: candidates come from the final CEM population
+    optimized under the world model. Uniform random candidates remain available
+    as a diagnostic baseline. Oracle regret is always relative to this exact set.
+    """
+    if n_candidates < 2 or horizon < 1:
+        raise ValueError("n_candidates must be >=2 and horizon must be positive")
+    if generator == "uniform":
+        candidates = make_candidates(base_action, n_candidates, horizon, seed)
+        order, scores, info, margin = score_candidates(predictor, obs, candidates)
+        return candidates, scores, info, order, margin, {
+            "generator": "uniform", "iterations": 0, "elite_count": None
+        }
+    if generator != "cem":
+        raise ValueError("generator must be 'cem' or 'uniform'")
+    from .cem import cem_optimize
+
+    elites = int(elite_count if elite_count is not None else max(1, n_candidates // 4))
+    if not 1 <= elites < n_candidates:
+        raise ValueError("elite_count must be in [1, n_candidates)")
+    if iterations < 1:
+        raise ValueError("iterations must be positive")
+    initial_mean = np.broadcast_to(
+        np.asarray(base_action, dtype=np.float32), (horizon, predictor.action_dim)
+    ).copy()
+    plan = cem_optimize(
+        predictor, obs, horizon=horizon, population_size=n_candidates,
+        elite_count=elites, iterations=iterations, seed=seed,
+        initial_mean=initial_mean,
+    )
+    candidates = np.asarray(plan["final_population_sequences"], dtype=np.float32)
+    scores = np.asarray(plan["final_population_scores"], dtype=np.float32)
+    info = plan["final_population_info"]
+    order = np.argsort(scores, kind="stable")
+    margin = float(scores[order[1]] - scores[order[0]])
+    return candidates, scores, info, order, margin, {
+        "generator": "cem", "iterations": int(iterations),
+        "elite_count": elites, "seed": int(seed),
+        "objective": "predicted cumulative reward cost; uncertainty_penalty=0",
+    }
+
+
+def generate_decisions(
+    shard, checkpoint, kind, output, split_file=None, split_name="test_id",
+    n_candidates=128, horizon=10, stride=25, seed=2026,
+    candidate_generator="cem", elite_count=None, iterations=4,
+):
+    out = Path(output)
     if out.exists():
         raise FileExistsError(f"Refusing to overwrite decision file: {out}")
-    predictor=WorldModelPredictor(kind,checkpoint)
+    if stride < 1:
+        raise ValueError("stride must be positive")
+    predictor = WorldModelPredictor(kind, checkpoint)
     if split_file:
-        split=json.loads(Path(split_file).read_text()); ids=split["splits"][split_name]
+        split = json.loads(Path(split_file).read_text())
+        ids = split["splits"][split_name]
     else:
-        with h5py.File(shard,"r") as f: ids=sorted(f["episodes"].keys())
-    rows=[]
-    with h5py.File(shard,"r") as f:
+        with h5py.File(shard, "r") as f:
+            ids = sorted(
+                name for name, group in f["episodes"].items()
+                if not name.startswith("_pending_")
+                and str(group.attrs.get("commit_state", "complete")) == "complete"
+            )
+    rows = []
+    with h5py.File(shard, "r") as f:
         for eid in ids:
-            g=f["episodes"][eid]; meta=json.loads(g.attrs.get("metadata_json","{}"))
-            obs=np.asarray(g["obs"],np.float32); actions=np.asarray(g["actions"],np.float32)
-            for t in range(0,len(obs),stride):
-                c=make_candidates(actions[t],n_candidates,horizon,seed+len(rows))
-                order,scores,info,margin=score_candidates(predictor,obs[t],c)
-                # Predictions/uncertainty are pre-decision features. No oracle outcomes enter here.
-                # Phase 8 needs the exact deterministic prefix and provenance to
-                # reconstruct this decision state in the simulator. These are replay
-                # inputs, not learned risk features.
-                model_payload=predictor.p
-                obs_scale=(model_payload["obs_std"] if kind=="jepa" else model_payload["x_std"][:predictor.obs_dim])
-                decision={"decision_id":f"{eid}:{t}","episode_id":eid,"timestep":t,"obs":obs[t].tolist(),
-                    "candidate_sequences":c.tolist(),"candidate_scores":scores.tolist(),"candidate_info":info,
-                    "selected_candidate":int(order[0]),"best_predicted_cost":float(scores[order[0]]),
-                    "second_best_predicted_cost":float(scores[order[1]]) if len(order)>1 else None,
-                    "predicted_margin":margin,"source_metadata":meta,"model_type":kind,
-                    "oracle_context":{"seed":meta.get("seed"),"task":meta.get("task"),
-                        "simulator_git_commit":meta.get("simulator_git_commit"),
-                        "controller_checkpoint":meta.get("controller_checkpoint") or meta.get("checkpoint"),
-                        "checkpoint_sha256":meta.get("checkpoint_sha256"),
-                        "domain_randomization_overrides":meta.get("domain_randomization_overrides",{}),
-                        "replay_prefix_commands":actions[:t].tolist(),
-                        "initial_model_observation":obs[t].tolist(),
-                        "initial_obs_scale":np.asarray(obs_scale).tolist(),
-                        "control_dt_seconds":meta.get("control_dt_seconds")}}
+            g = f["episodes"][eid]
+            meta = json.loads(g.attrs.get("metadata_json", "{}"))
+            obs = np.asarray(g["obs"], np.float32)
+            actions = np.asarray(g["actions"], np.float32)
+            if obs.ndim != 2 or obs.shape[1] != predictor.obs_dim:
+                raise ValueError(f"{eid}: state dimension does not match predictor")
+            if actions.shape != (len(obs), predictor.action_dim):
+                raise ValueError(f"{eid}: action dimension does not match predictor")
+            for t in range(0, len(obs), stride):
+                decision_seed = int(seed + len(rows))
+                candidates, scores, info, order, margin, generation = (
+                    generate_candidate_population(
+                        predictor, obs[t], actions[t], n_candidates, horizon,
+                        decision_seed, candidate_generator, elite_count, iterations,
+                    )
+                )
+                # Predictions/uncertainty are pre-decision features. No oracle
+                # outcomes are passed to candidate generation or scoring.
+                model_payload = predictor.p
+                obs_scale = (
+                    model_payload["obs_std"] if kind == "jepa"
+                    else model_payload["x_std"][:predictor.obs_dim]
+                )
+                decision = {
+                    "decision_id": f"{eid}:{t}",
+                    "episode_id": eid,
+                    "timestep": t,
+                    "obs": obs[t].tolist(),
+                    "candidate_sequences": candidates.tolist(),
+                    "candidate_scores": scores.tolist(),
+                    "candidate_info": info,
+                    "selected_candidate": int(order[0]),
+                    "best_predicted_cost": float(scores[order[0]]),
+                    "second_best_predicted_cost": float(scores[order[1]]),
+                    "predicted_margin": float(margin),
+                    "candidate_generation": generation,
+                    "source_metadata": meta,
+                    "model_type": kind,
+                    "oracle_context": {
+                        "seed": meta.get("seed"),
+                        "task": meta.get("task"),
+                        "simulator_git_commit": meta.get("simulator_git_commit"),
+                        "controller_checkpoint": meta.get("controller_checkpoint") or meta.get("checkpoint"),
+                        "checkpoint_sha256": meta.get("checkpoint_sha256"),
+                        "domain_randomization_overrides": meta.get("domain_randomization_overrides", {}),
+                        "replay_prefix_commands": actions[:t].tolist(),
+                        "initial_model_observation": obs[t].tolist(),
+                        "initial_obs_scale": np.asarray(obs_scale).tolist(),
+                        "control_dt_seconds": meta.get("control_dt_seconds"),
+                    },
+                }
                 rows.append(decision)
-    out.parent.mkdir(parents=True,exist_ok=True)
-    with out.open("x") as fp:
-        for r in rows: fp.write(json.dumps(r)+"\n")
-    return {"output":str(out),"decisions":len(rows),"candidate_count":n_candidates,"horizon":horizon}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x", encoding="utf-8") as fp:
+        for row in rows:
+            fp.write(json.dumps(row) + "\\n")
+    return {
+        "output": str(out), "decisions": len(rows),
+        "candidate_count": n_candidates, "horizon": horizon,
+        "candidate_generator": candidate_generator,
+    }
 
 def main_generate():
-    p=argparse.ArgumentParser(); p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
-    p.add_argument("--model",choices=["mlp","ensemble","jepa"],required=True); p.add_argument("--output",required=True)
-    p.add_argument("--split"); p.add_argument("--split-name",default="test_id"); p.add_argument("--candidates",type=int,default=128)
-    p.add_argument("--horizon",type=int,default=10); p.add_argument("--stride",type=int,default=25); p.add_argument("--seed",type=int,default=2026)
-    a=p.parse_args(); print(json.dumps(generate_decisions(a.shard,a.checkpoint,a.model,a.output,a.split,a.split_name,a.candidates,a.horizon,a.stride,a.seed),indent=2))
+    p=argparse.ArgumentParser()
+    p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
+    p.add_argument("--model",choices=["mlp","ensemble","jepa"],required=True)
+    p.add_argument("--output",required=True); p.add_argument("--split")
+    p.add_argument("--split-name",default="test_id")
+    p.add_argument("--candidates",type=int,default=128)
+    p.add_argument("--horizon",type=int,default=10)
+    p.add_argument("--stride",type=int,default=25)
+    p.add_argument("--seed",type=int,default=2026)
+    p.add_argument("--candidate-generator",choices=["cem","uniform"],default="cem")
+    p.add_argument("--elites",type=int,default=None)
+    p.add_argument("--iterations",type=int,default=4)
+    a=p.parse_args()
+    result=generate_decisions(
+        a.shard,a.checkpoint,a.model,a.output,a.split,a.split_name,
+        a.candidates,a.horizon,a.stride,a.seed,a.candidate_generator,
+        a.elites,a.iterations,
+    )
+    print(json.dumps(result,indent=2))
 def main_attach():
     p=argparse.ArgumentParser()
     p.add_argument("--decisions",required=True); p.add_argument("--oracle",required=True); p.add_argument("--output",required=True)

@@ -50,3 +50,38 @@ def test_risk_metrics_include_ranking_and_error_rates():
     assert result["false_positive_rate"]==0.0
     assert result["false_negative_rate"]==0.0
     assert result["calibration_bins"]
+
+from go2_wm.planning import generate_candidate_population
+
+
+def test_cem_candidate_population_is_bounded_and_reports_exact_population():
+    predictor = DummyPredictor()
+    candidates, scores, info, order, margin, meta = generate_candidate_population(
+        predictor, np.zeros(5, dtype=np.float32),
+        np.asarray([0.2, 0.0, 0.0], dtype=np.float32),
+        n_candidates=24, horizon=6, seed=19, generator="cem",
+        elite_count=6, iterations=3,
+    )
+    assert candidates.shape == (24, 6, 3)
+    assert scores.shape == (24,)
+    assert len(info) == 24
+    assert np.array_equal(np.sort(order), np.arange(24))
+    assert np.all(candidates[:, :, 0] >= -0.5)
+    assert np.all(candidates[:, :, 0] <= 1.0)
+    assert np.all(candidates[:, :, 1:] >= -0.5)
+    assert np.all(candidates[:, :, 1:] <= 0.5)
+    assert np.isfinite(margin) and margin >= 0
+    assert meta["generator"] == "cem"
+    assert meta["iterations"] == 3
+    assert meta["elite_count"] == 6
+
+
+def test_uniform_candidate_population_remains_available():
+    candidates, scores, info, order, margin, meta = generate_candidate_population(
+        DummyPredictor(), np.zeros(5, dtype=np.float32),
+        np.asarray([0.2, 0.0, 0.0], dtype=np.float32),
+        n_candidates=12, horizon=4, seed=21, generator="uniform",
+    )
+    assert candidates.shape == (12, 4, 3)
+    assert len(scores) == len(info) == len(order) == 12
+    assert meta["generator"] == "uniform"

@@ -140,7 +140,7 @@ Do not replace or delete your original Phase 4 metrics. These are additional mat
 
 ## Phase 8 — generate candidate decisions and validate simulator replay
 
-Start with a **compute-limited pilot**: 16 candidates per state, horizon 10, one decision every 100 transitions. Use the same parameters for every split. This is a pipeline pilot; the small held-out episode counts are not sufficient for strong statistical claims.
+Start with a **compute-limited pilot**: 16 candidates per state, horizon 10, one decision every 100 transitions. Use the same parameters for every split. The current generator uses a final population from standard CEM initialized around the logged command sequence; the finite-set oracle then evaluates those exact sequences. Use `--candidate-generator uniform` only as a separately named diagnostic baseline. This is a pipeline pilot; the small held-out episode counts are not sufficient for strong statistical claims.
 
 ~~~bash
 for group in train validation test_id test_ood; do
@@ -150,7 +150,8 @@ for group in train validation test_id test_ood; do
     --model ensemble \
     --checkpoint outputs/phase4_planning/probabilistic_ensemble/ensemble.pt \
     --output outputs/phase8/decisions_${group}.jsonl \
-    --split-name "$group" --candidates 16 --horizon 10 --stride 100 --seed 2026
+    --split-name "$group" --candidates 16 --horizon 10 --stride 100 --seed 2026 \\
+    --candidate-generator cem --elites 4 --iterations 3
 done
 ~~~
 
