@@ -24,6 +24,15 @@ go2wm-eda = "go2_wm.eda:main"
 go2wm-split = "go2_wm.splits:main"
 go2wm-train-ensemble = "go2_wm.ensemble:train_main"
 go2wm-evaluate-ensemble = "go2_wm.ensemble:evaluate_main"
+go2wm-convert-rollouts = "go2_wm.conversion:main"
+go2wm-train-dynamics = "go2_wm.dynamics:train_main"
+go2wm-evaluate-dynamics = "go2_wm.dynamics:evaluate_main"
+go2wm-train-jepa = "go2_wm.jepa:train_main"
+go2wm-evaluate-jepa = "go2_wm.jepa:evaluate_main"
+go2wm-plan-decisions = "go2_wm.planning:main_generate"
+go2wm-attach-oracle = "go2_wm.planning:main_attach"
+go2wm-train-risk = "go2_wm.risk:main"
+go2wm-evaluate-ensemble-rollouts = "go2_wm.ensemble_eval:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
