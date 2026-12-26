@@ -49,8 +49,50 @@ def _read_rows(shard, ids):
     return np.concatenate(xs), np.concatenate(ys)
 
 
+
+def fit_variance_scale(errors, predictive_variance, coverage_level=0.90):
+    """Fit per-target multiplicative variance scales on validation episodes."""
+    from statistics import NormalDist
+    error = np.asarray(errors, dtype=np.float64)
+    variance = np.asarray(predictive_variance, dtype=np.float64)
+    if error.ndim != 2 or variance.shape != error.shape or error.shape[0] < 2:
+        raise ValueError("errors and predictive_variance must be aligned [N, targets] arrays")
+    if (not np.isfinite(error).all() or not np.isfinite(variance).all()
+            or np.any(variance <= 0) or not 0.5 < coverage_level < 1.0):
+        raise ValueError("Calibration inputs must be finite, variance positive and coverage in (0.5,1)")
+    z = NormalDist().inv_cdf((1.0 + coverage_level) / 2.0)
+    standardized = np.abs(error) / np.sqrt(np.maximum(variance, 1e-12))
+    quantile = np.quantile(standardized, coverage_level, axis=0)
+    scale = np.square(quantile / z)
+    return np.clip(scale, 1e-4, 1e4).astype(np.float32)
+
+
+def _interval_coverage(error, variance):
+    error = np.asarray(error, dtype=np.float64)
+    variance = np.asarray(variance, dtype=np.float64)
+    std = np.sqrt(np.maximum(variance, 1e-12))
+    result = {}
+    for level, z in (
+        (0.50, 0.6744897501960817),
+        (0.80, 1.2815515655446004),
+        (0.90, 1.6448536269514722),
+        (0.95, 1.959963984540054),
+    ):
+        result[f"{int(level * 100)}pct"] = {
+            "all_targets": float(np.mean(np.abs(error) <= z * std)),
+            "state_delta": float(np.mean(np.abs(error[:, :-1]) <= z * std[:, :-1])),
+            "reward": float(np.mean(np.abs(error[:, -1]) <= z * std[:, -1])),
+        }
+    return result
+
+
 def train(shard, split_file, output, members=5, epochs=50, batch_size=1024,
           hidden_dim=256, learning_rate=1e-3, seed=2026, device=None):
+    output_path = Path(output)
+    if output_path.exists():
+        raise FileExistsError(f"Refusing to overwrite existing ensemble checkpoint: {output_path}")
+    if members < 2 or epochs < 1 or batch_size < 1:
+        raise ValueError("members must be >= 2; epochs and batch_size must be positive")
     torch.manual_seed(seed)
     np.random.seed(seed)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -104,8 +146,34 @@ def train(shard, split_file, output, members=5, epochs=50, batch_size=1024,
         model.load_state_dict(best_state)
         models.append({k: v.cpu() for k,v in model.state_dict().items()})
         histories.append({"member": member, "best_validation_nll": best_val, "epochs_run": epoch + 1})
+    # Calibrate predictive variance only on validation episodes. The same fixed
+    # per-target scale is reused for held-out tests and decision-time uncertainty.
+    val_means, val_aleatoric = [], []
+    for state_dict in models:
+        member_model = GaussianDynamicsMLP(xtr.shape[1], ytr.shape[1], hidden_dim).to(device)
+        member_model.load_state_dict(state_dict)
+        member_model.eval()
+        with torch.no_grad():
+            member_mean, member_logvar = member_model(xva)
+        val_means.append(member_mean.detach().cpu().numpy() * y_std + y_mean)
+        val_aleatoric.append(np.exp(member_logvar.detach().cpu().numpy()) * np.square(y_std))
+    val_mean_stack = np.stack(val_means, axis=0)
+    val_aleatoric_stack = np.stack(val_aleatoric, axis=0)
+    val_epistemic = val_mean_stack.var(axis=0)
+    val_uncalibrated_variance = val_aleatoric_stack.mean(axis=0) + val_epistemic
+    val_ensemble_mean = val_mean_stack.mean(axis=0)
+    variance_scale = fit_variance_scale(y_val - val_ensemble_mean, val_uncalibrated_variance)
+    val_calibrated_variance = val_uncalibrated_variance * variance_scale[None, :]
     payload = {
         "format_version": 1, "models": models, "histories": histories,
+        "calibration_variance_scale": variance_scale,
+        "calibration_coverage_level": 0.90,
+        "validation_uncalibrated_coverage": _interval_coverage(
+            y_val - val_ensemble_mean, val_uncalibrated_variance
+        ),
+        "validation_calibrated_coverage": _interval_coverage(
+            y_val - val_ensemble_mean, val_calibrated_variance
+        ),
         "input_dim": int(xtr.shape[1]), "target_dim": int(ytr.shape[1]),
         "hidden_dim": hidden_dim, "obs_dim": int(xtr.shape[1] - 3), "action_dim": 3,
         "target_schema": "state_delta_plus_scalar_reward",
@@ -141,17 +209,15 @@ def evaluate(shard, checkpoint, split_name="test_id", device=None):
         variances.append(np.exp(logvar.cpu().numpy()) * (ys ** 2))
     pred = np.stack(preds)
     epistemic = pred.var(axis=0)
-    predictive_var = np.mean(np.stack(variances), axis=0) + epistemic
+    uncalibrated_variance = np.mean(np.stack(variances), axis=0) + epistemic
     mean_pred = pred.mean(axis=0)
     error = mean_pred - y
-    std = np.sqrt(np.maximum(predictive_var, 1e-12))
-    coverage = {}
-    for level, z in ((0.50, 0.67449), (0.80, 1.28155), (0.90, 1.64485), (0.95, 1.95996)):
-        coverage[f"{int(level * 100)}pct"] = {
-            "all_targets": float(np.mean(np.abs(error) <= z * std)),
-            "state_delta": float(np.mean(np.abs(error[:, :-1]) <= z * std[:, :-1])),
-            "reward": float(np.mean(np.abs(error[:, -1]) <= z * std[:, -1])),
-        }
+    scale = np.asarray(payload.get("calibration_variance_scale", np.ones(y.shape[1])), dtype=np.float64)
+    if scale.shape != (y.shape[1],) or not np.isfinite(scale).all() or np.any(scale <= 0):
+        raise ValueError("Checkpoint has an invalid per-target calibration variance scale")
+    predictive_var = uncalibrated_variance * scale[None, :]
+    coverage = _interval_coverage(error, predictive_var)
+    uncalibrated_coverage = _interval_coverage(error, uncalibrated_variance)
     return {
         "split": split_name, "episodes": len(ids), "transitions": len(y),
         "state_delta_rmse": float(np.sqrt(np.mean(error[:, :-1] ** 2))),
@@ -159,7 +225,10 @@ def evaluate(shard, checkpoint, split_name="test_id", device=None):
         "mean_ensemble_disagreement": float(np.mean(epistemic)),
         "mean_predictive_variance": float(np.mean(predictive_var)),
         "empirical_predictive_interval_coverage": coverage,
-        "note": "Coverage is a basic calibration diagnostic; disagreement is not calibrated decision risk.",
+        "uncalibrated_predictive_interval_coverage": uncalibrated_coverage,
+        "calibration_variance_scale": scale.tolist(),
+        "calibration_method": "Per-target 90% absolute standardized-residual quantile fit on validation split only.",
+        "note": "Calibration is marginal per target on validation data; it is not a guarantee under OOD shift or decision regret.",
     }
 
 

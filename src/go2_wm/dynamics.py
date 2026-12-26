@@ -31,6 +31,9 @@ def _flatten(shard,ids):
     return x,y
 
 def train(shard,split_file,output,epochs=100,batch_size=1024,hidden=256,lr=1e-3,seed=2026,device=None,patience=12):
+    output_path=Path(output)
+    if output_path.exists(): raise FileExistsError(f"Refusing to overwrite existing dynamics checkpoint: {output_path}")
+    if epochs<1 or batch_size<1 or patience<1: raise ValueError("epochs, batch_size and patience must be positive")
     torch.manual_seed(seed); np.random.seed(seed); device=device or ("cuda" if torch.cuda.is_available() else "cpu")
     split=json.loads(Path(split_file).read_text()); validate_manifest(split)
     xt,yt=_flatten(shard,split["splits"]["train"]); xv,yv=_flatten(shard,split["splits"]["validation"])

@@ -32,6 +32,9 @@ def _load(shard,ids):
     return tuple(np.concatenate(x) for x in (xs,acts,nxt,rew))
 
 def train(shard,split_file,output,epochs=100,batch_size=1024,latent=128,lr=3e-4,seed=2026,device=None,ema=.995,patience=12):
+    output_path=Path(output)
+    if output_path.exists(): raise FileExistsError(f"Refusing to overwrite existing JEPA checkpoint: {output_path}")
+    if epochs<1 or batch_size<1 or latent<1 or patience<1: raise ValueError("epochs, batch_size, latent and patience must be positive")
     torch.manual_seed(seed); np.random.seed(seed); device=device or ("cuda" if torch.cuda.is_available() else "cpu")
     split=json.loads(Path(split_file).read_text()); validate_manifest(split)
     o,a,n,r=_load(shard,split["splits"]["train"]); ov,av,nv,rv=_load(shard,split["splits"]["validation"])

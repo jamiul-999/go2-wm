@@ -97,7 +97,14 @@ class WorldModelPredictor:
             means=[]; vars=[]
             for m in self.models:
                 mu,lv=m(xt); means.append(mu.cpu().numpy()*p["y_std"]+p["y_mean"]); vars.append(np.exp(lv.cpu().numpy())*np.square(p["y_std"]))
-        z=np.stack(means); v=np.stack(vars); mean=z.mean(0); uncertainty=np.mean(v,axis=(0,2))+np.mean(z.var(0),axis=1)
+        z=np.stack(means); v=np.stack(vars); mean=z.mean(0)
+        predictive_variance=np.mean(v,axis=0)+z.var(0)
+        calibration_scale=np.asarray(
+            p.get("calibration_variance_scale",np.ones(mean.shape[1])),dtype=np.float32
+        )
+        if calibration_scale.shape!=(mean.shape[1],) or not np.isfinite(calibration_scale).all() or np.any(calibration_scale<=0):
+            raise ValueError("Ensemble checkpoint has invalid calibration_variance_scale")
+        uncertainty=np.mean(predictive_variance*calibration_scale[None,:],axis=1)
         if mean.shape[1] != self.obs_dim + 1:
             raise RuntimeError(f"Ensemble emitted {mean.shape[1]} targets; expected {self.obs_dim + 1}.")
         return mean[:,:self.obs_dim],mean[:,-1],uncertainty

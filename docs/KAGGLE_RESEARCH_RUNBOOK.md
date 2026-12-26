@@ -85,6 +85,8 @@ resumable run repairs the missing manifest row from HDF5 metadata.
 
 ```bash
 go2wm-validate --shard "$SHARD"
+go2wm-eda --shard "$SHARD" \
+  --output "$WM/outputs/research/go2_research_eda_v1.json"
 go2wm-split --shard "$SHARD" \\
   --output "$WM/outputs/research/go2_research_split_v1.json" \\
   --seed 2026 --infer-ood-from-metadata
@@ -184,6 +186,18 @@ evaluation.
 Train the classifier only after you have labeled train and validation
 decisions. The feature function uses current state and candidate/model
 diagnostics; it does not read oracle costs, future residuals, or regret targets.
+
+After oracle-labeling held-out OOD decisions, evaluate the frozen risk model on
+the OOD split; do not refit its threshold on test data:
+
+```bash
+go2wm-train-risk evaluate \
+  --decisions "$WM/outputs/research/ensemble_ood_labeled_v1.jsonl" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --checkpoint "$WM/checkpoints/research_risk_v1.json" \
+  --split-name test_ood \
+  --output "$WM/outputs/research/risk_ood_v1.json"
+```
 
 ```bash
 go2wm-train-risk train \\
