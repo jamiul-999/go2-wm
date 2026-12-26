@@ -9,7 +9,7 @@ import h5py
 import numpy as np
 
 REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
-OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps")
+OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps", "timestamps")
 
 
 def _json_default(value):
@@ -49,7 +49,7 @@ def validate_episode(record: Mapping[str, object]) -> int:
             raise ValueError(f"{key} must contain one boolean per transition")
     if arrays["obs"].shape != arrays["next_obs"].shape:
         raise ValueError("obs and next_obs must have identical feature dimensions")
-    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps"):
+    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps", "timestamps"):
         if key in record and len(_array(record[key], key)) != n:
             raise ValueError(f"{key} must have one row per transition ({n})")
     for key in ("rgb", "depth", "frame_timestamps"):
