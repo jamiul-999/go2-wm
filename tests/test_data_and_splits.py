@@ -172,6 +172,9 @@ def test_multimodal_schema_accepts_native_rate_streams_and_roundtrips(tmp_path):
     assert loaded[0][1]["imu_accel"].shape == (20, 3)
     assert loaded[0][1]["rgb"].shape == (2, 8, 8, 3)
     assert validate_shard(path)["errors"] == []
+    import h5py
+    with h5py.File(path, "r") as h5:
+        assert h5.attrs["schema_version"] == "1.1"
 
 
 def test_multimodal_schema_rejects_missing_or_nonmonotonic_sensor_timestamps():

@@ -28,7 +28,7 @@ def validate_shard(path: str | Path):
                         ts = np.asarray(record[timestamp_key]).reshape(-1)
                         if len(ts) > 1 and np.any(np.diff(ts) <= 0):
                             report["errors"].append(f"{eid}: {timestamp_key} are not strictly increasing")
-                if "frame_timestamps" in record and "rgb" in record:
+                if "frame_timestamps" in record and "rgb" in record and "rgb_timestamps" not in record:
                     if len(record["frame_timestamps"]) != len(record["rgb"]):
                         report["errors"].append(f"{eid}: RGB/frame timestamp count mismatch")
             except Exception as exc:
