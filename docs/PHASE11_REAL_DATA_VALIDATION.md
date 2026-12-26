@@ -22,7 +22,7 @@ Joint order expected by the first adapter: FR hip/thigh/calf, FL hip/thigh/calf,
 
 The dataset repository README links the ROS1 bag files. Download one sequence first; the README reports Road00 is 12.1 GB. Do not download all 22 sequences before the single-sequence extraction and QC pass. Check the dataset repository's current license and citation terms before research use or redistribution; do not rehost the raw bag files.
 
-The extractor requires a sourced ROS1 Noetic environment with rosbag and the QuadSLAM unitree_legged_msgs message package built and available. It reads only /low_state. LiDAR and /sport_mode_state are not required for the first proprioceptive experiment. Bag record timestamps are used and samples are downsampled to 50 Hz to match the simulator's 0.02-second control interval.
+The extractor requires a sourced ROS1 Noetic environment with rosbag and a generated unitree_legged_msgs package whose definitions/MD5s match the bag. The public dataset repository currently documents the message schema but does not itself provide a ROS package in its file tree; obtain the matching definitions from the dataset authors or their referenced legkilo source. Do not invent message definitions. It reads only /low_state. LiDAR and /sport_mode_state are not required for the first proprioceptive experiment. The extractor prefers the dataset-added LowState.time field when available and falls back to the ROS bag record timestamp. Confirm the embedded field's units from the message definition; the adapter assumes seconds. Samples are downsampled to 50 Hz to match the simulator's 0.02-second control interval.
 
 ~~~bash
 mkdir -p outputs/phase11/raw
