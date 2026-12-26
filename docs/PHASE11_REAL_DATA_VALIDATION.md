@@ -14,7 +14,7 @@ Primary external dataset: [Quadruped-SLAM / QuadSLAM](https://github.com/EN3D-La
 3. Joint positions (12), rad.
 4. Joint velocities (12), rad/s.
 
-The simulator projection takes the matching fields from the existing 44-D actor-proprioception vector. It removes two gait-phase values and twelve previous policy-action values because the physical sources do not consistently expose equivalent fields. The exact projection and feature names are in src/go2_wm/phase11.py.
+The simulator side is built from raw saved ground truth, not the policy's scaled/relative 44-D observation: world-frame base angular velocity is rotated into the body frame using the saved base quaternion; gravity is projected into the body frame; raw absolute joint positions and velocities are reordered by the recorded joint names. This avoids comparing normalized policy features with physical SI/radian measurements. The exact feature construction is in src/go2_wm/phase11.py.
 
 Joint order expected by the first adapter: FR hip/thigh/calf, FL hip/thigh/calf, RR hip/thigh/calf, RL hip/thigh/calf. The extractor uses the first 12 motorState entries according to the Unitree Go2 SDK ordering. Confirm this against the installed dataset message definition and a sample bag before treating values as comparable. Reorder explicitly if the source differs.
 
@@ -36,11 +36,11 @@ python scripts/phase11_import_real.py \
   --output outputs/phase11/quadslam_real.h5
 ~~~
 
-The extractor expects imu.quaternion, imu.gyroscope, motorState[i].q and motorState[i].dq (with common aliases for gyro/quaternion). If the message definition uses different names, stop and adapt the mapping; do not silently substitute fields. The quaternion default is wxyz; verify it from the source message definition. Verify the projected-gravity sign on a stationary upright segment before accepting the sequence.
+The converter requires ground_truth__base_pose_w, ground_truth__base_velocity_w, ground_truth__joint_pos, ground_truth__joint_vel and their next-state counterparts in each source rollout NPZ. If these fields are absent, the shared 30-D simulator reference cannot be built from that rollout. The extractor expects imu.quaternion, imu.gyroscope, motorState[i].q and motorState[i].dq (with common aliases for gyro/quaternion). If the message definition uses different names, stop and adapt the mapping; do not silently substitute fields. The quaternion default is wxyz; verify it from the source message definition. Verify the projected-gravity sign on a stationary upright segment before accepting the sequence.
 
 ## Prepare the matched simulator reference
 
-Use the same simulator episodes and frozen episode split as Phases 5–10:
+Use the same simulator episodes and frozen episode split as Phases 5–10. The updated converter now preserves raw simulator pose, velocity and joint arrays. Reconvert the source rollout NPZ files before preparing this shard; if they lack the raw ground-truth keys, rerun the numeric rollout recorder with the existing PPO checkpoint (do not retrain PPO):
 
 ~~~bash
 python -m go2_wm.phase11 prepare-sim \
