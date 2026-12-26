@@ -65,10 +65,18 @@ def train(shard, split_file, output, members=5, epochs=50, batch_size=1024,
     ytr = torch.tensor((y_train - y_mean) / y_std, dtype=torch.float32)
     xva = torch.tensor((x_val - x_mean) / x_std, dtype=torch.float32, device=device)
     yva = torch.tensor((y_val - y_mean) / y_std, dtype=torch.float32, device=device)
-    models, histories = [], []
+    models, histories, bootstrap_ids = [], [], []
     for member in range(members):
+        # Episode bootstrap preserves within-episode temporal dependence better
+        # than independently resampling individual transitions.
+        rng = np.random.default_rng(seed + member)
+        member_ids = rng.choice(train_ids, size=len(train_ids), replace=True).tolist()
+        bootstrap_ids.append(member_ids)
+        xm, ym = _read_rows(shard, member_ids)
+        member_x = torch.tensor((xm - x_mean) / x_std, dtype=torch.float32)
+        member_y = torch.tensor((ym - y_mean) / y_std, dtype=torch.float32)
         gen = torch.Generator().manual_seed(seed + member)
-        loader = DataLoader(TensorDataset(xtr, ytr), batch_size=batch_size,
+        loader = DataLoader(TensorDataset(member_x, member_y), batch_size=batch_size,
                             shuffle=True, generator=gen)
         model = GaussianDynamicsMLP(xtr.shape[1], ytr.shape[1], hidden_dim).to(device)
         opt = torch.optim.AdamW(model.parameters(), lr=learning_rate)
@@ -102,7 +110,7 @@ def train(shard, split_file, output, members=5, epochs=50, batch_size=1024,
         "hidden_dim": hidden_dim, "obs_dim": int(_read_rows(shard, train_ids)[1].shape[1] - 1),
         "x_mean": x_mean, "x_std": x_std, "y_mean": y_mean, "y_std": y_std,
         "split_manifest": manifest, "train_episode_ids": train_ids,
-        "validation_episode_ids": val_ids, "seed": seed,
+        "validation_episode_ids": val_ids, "bootstrap_episode_ids": bootstrap_ids, "seed": seed,
     }
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     torch.save(payload, output)
