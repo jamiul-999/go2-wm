@@ -89,11 +89,24 @@ def generate_decisions(shard,checkpoint,kind,output,split_file=None,split_name="
                 c=make_candidates(actions[t],n_candidates,horizon,seed+len(rows))
                 order,scores,info,margin=score_candidates(predictor,obs[t],c)
                 # Predictions/uncertainty are pre-decision features. No oracle outcomes enter here.
+                # Phase 8 needs the exact deterministic prefix and provenance to
+                # reconstruct this decision state in the simulator. These are replay
+                # inputs, not learned risk features.
+                model_payload=predictor.p
+                obs_scale=(model_payload["obs_std"] if kind=="jepa" else model_payload["x_std"][:predictor.obs_dim])
                 decision={"decision_id":f"{eid}:{t}","episode_id":eid,"timestep":t,"obs":obs[t].tolist(),
                     "candidate_sequences":c.tolist(),"candidate_scores":scores.tolist(),"candidate_info":info,
                     "selected_candidate":int(order[0]),"best_predicted_cost":float(scores[order[0]]),
                     "second_best_predicted_cost":float(scores[order[1]]) if len(order)>1 else None,
-                    "predicted_margin":margin,"source_metadata":meta,"model_type":kind}
+                    "predicted_margin":margin,"source_metadata":meta,"model_type":kind,
+                    "oracle_context":{"seed":meta.get("seed"),"task":meta.get("task"),
+                        "simulator_git_commit":meta.get("simulator_git_commit"),
+                        "controller_checkpoint":meta.get("controller_checkpoint") or meta.get("checkpoint"),
+                        "domain_randomization_overrides":meta.get("domain_randomization_overrides",{}),
+                        "replay_prefix_commands":actions[:t].tolist(),
+                        "initial_model_observation":obs[t].tolist(),
+                        "initial_obs_scale":np.asarray(obs_scale).tolist(),
+                        "control_dt_seconds":meta.get("control_dt_seconds")}}
                 rows.append(decision)
     out=Path(output); out.parent.mkdir(parents=True,exist_ok=True)
     with out.open("w") as fp:
