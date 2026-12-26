@@ -258,6 +258,12 @@ python -m go2_wm.phase11 prepare-sim --shard outputs/go2_episodes_phase11.h5 \
   --output outputs/phase11/sim_shared_30d.h5
 python -m go2_wm.phase11 train-state --shard outputs/phase11/sim_shared_30d.h5 \
   --split outputs/splits.json --output checkpoints/phase11_state_only_30d.pt
+python -m go2_wm.phase11 evaluate-sim --sim-shard outputs/phase11/sim_shared_30d.h5 \
+  --split outputs/splits.json --split-name test_id \
+  --checkpoint checkpoints/phase11_state_only_30d.pt --output outputs/phase11/sim_test_id.json
+python -m go2_wm.phase11 evaluate-sim --sim-shard outputs/phase11/sim_shared_30d.h5 \
+  --split outputs/splits.json --split-name test_ood \
+  --checkpoint checkpoints/phase11_state_only_30d.pt --output outputs/phase11/sim_test_ood.json
 python -m go2_wm.phase11 evaluate-real --real-shard outputs/phase11/quadslam_real.h5 \
   --checkpoint checkpoints/phase11_state_only_30d.pt \
   --output outputs/phase11/quadslam_transfer.json
