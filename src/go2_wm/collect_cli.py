@@ -9,16 +9,42 @@ from .mjlab_adapter import PINNED_UNITREE_COMMIT, PinnedGo2MjlabAdapter, TWIST_H
 
 def profile_overrides(profile: str) -> dict:
     fixed_com = {"0": [0.0, 0.0], "1": [0.0, 0.0], "2": [0.0, 0.0]}
+    fixed_mass = [0.0, 0.0]
+    fixed_kp = [1.0, 1.0]
+    fixed_kd = [1.0, 1.0]
+    fixed_effort = [1.0, 1.0]
     if profile == "nominal":
-        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0], "base_com_ranges": fixed_com}
+        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
+                "base_com_ranges": fixed_com, "body_mass_log_scale_range": fixed_mass,
+                "actuator_kp_scale_range": fixed_kp, "actuator_kd_scale_range": fixed_kd,
+                "actuator_effort_scale_range": fixed_effort}
     if profile == "train_randomized":
         return {"foot_friction_ranges": [0.5, 1.5], "encoder_bias_range": [-0.015, 0.015],
-                "base_com_ranges": {"0": [-0.03, 0.03], "1": [-0.03, 0.03], "2": [-0.03, 0.03]}}
+                "base_com_ranges": {"0": [-0.03, 0.03], "1": [-0.03, 0.03], "2": [-0.03, 0.03]},
+                "body_mass_log_scale_range": [-0.05, 0.05],
+                "actuator_kp_scale_range": [0.9, 1.1], "actuator_kd_scale_range": [0.9, 1.1],
+                "actuator_effort_scale_range": [0.9, 1.1]}
     if profile == "ood_low_friction":
-        return {"foot_friction_ranges": [0.15, 0.25], "encoder_bias_range": [0.0, 0.0], "base_com_ranges": fixed_com}
+        return {"foot_friction_ranges": [0.15, 0.25], "encoder_bias_range": [0.0, 0.0],
+                "base_com_ranges": fixed_com, "body_mass_log_scale_range": fixed_mass,
+                "actuator_kp_scale_range": fixed_kp, "actuator_kd_scale_range": fixed_kd,
+                "actuator_effort_scale_range": fixed_effort}
     if profile == "ood_com_shift":
         return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
-                "base_com_ranges": {"0": [0.05, 0.05], "1": [0.0, 0.0], "2": [0.0, 0.0]}}
+                "base_com_ranges": {"0": [0.05, 0.05], "1": [0.0, 0.0], "2": [0.0, 0.0]},
+                "body_mass_log_scale_range": fixed_mass,
+                "actuator_kp_scale_range": fixed_kp, "actuator_kd_scale_range": fixed_kd,
+                "actuator_effort_scale_range": fixed_effort}
+    if profile == "ood_mass_scale":
+        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
+                "base_com_ranges": fixed_com, "body_mass_log_scale_range": [0.12, 0.12],
+                "actuator_kp_scale_range": fixed_kp, "actuator_kd_scale_range": fixed_kd,
+                "actuator_effort_scale_range": fixed_effort}
+    if profile == "ood_actuator_shift":
+        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
+                "base_com_ranges": fixed_com, "body_mass_log_scale_range": fixed_mass,
+                "actuator_kp_scale_range": [0.65, 0.65], "actuator_kd_scale_range": [0.75, 0.75],
+                "actuator_effort_scale_range": [0.75, 0.75]}
     raise ValueError(f"Unknown collection profile: {profile}")
 
 def command_schedule_factory(spec: dict, command_interval: int):
@@ -41,7 +67,10 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--simulator-root", type=Path, default=Path.cwd())
     parser.add_argument("--task", default="Unitree-GO2-Flat")
-    parser.add_argument("--profile", choices=["nominal", "train_randomized", "ood_low_friction", "ood_com_shift"], default="train_randomized")
+    parser.add_argument("--profile", choices=[
+        "nominal", "train_randomized", "ood_low_friction", "ood_com_shift",
+        "ood_mass_scale", "ood_actuator_shift",
+    ], default="train_randomized")
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--steps", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=2026)

@@ -75,7 +75,11 @@ def _sha256(path: Path) -> str:
 
 
 def _validate_domain_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"foot_friction_ranges", "encoder_bias_range", "base_com_ranges"}
+    allowed = {
+        "foot_friction_ranges", "encoder_bias_range", "base_com_ranges",
+        "body_mass_log_scale_range", "actuator_kp_scale_range",
+        "actuator_kd_scale_range", "actuator_effort_scale_range",
+    }
     unknown = set(overrides) - allowed
     if unknown:
         raise ValueError(f"Unsupported domain-randomization fields: {sorted(unknown)}")
@@ -97,6 +101,22 @@ def _validate_domain_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
                 or any(len(v) != 2 or v[1] < v[0] for v in values.values())):
             raise ValueError("base_com_ranges must map axis 0,1,2 to [low, high]")
         result["base_com_ranges"] = values
+    for key in (
+        "body_mass_log_scale_range", "actuator_kp_scale_range",
+        "actuator_kd_scale_range", "actuator_effort_scale_range",
+    ):
+        if key not in overrides:
+            continue
+        values = tuple(float(x) for x in overrides[key])
+        if len(values) != 2 or not np.isfinite(values).all() or values[1] < values[0]:
+            raise ValueError(f"{key} must be a finite [low, high] pair")
+        if key != "body_mass_log_scale_range" and values[0] <= 0:
+            raise ValueError(f"{key} must contain strictly positive scale factors")
+        result[key] = values
+    if "body_mass_log_scale_range" in result:
+        low, high = result["body_mass_log_scale_range"]
+        if low < -0.5 or high > 0.5:
+            raise ValueError("body_mass_log_scale_range is restricted to [-0.5, 0.5]")
     return result
 
 
@@ -216,6 +236,45 @@ class PinnedGo2MjlabAdapter:
             cfg.events["encoder_bias"].params["bias_range"] = self.domain_overrides["encoder_bias_range"]
         if "base_com_ranges" in self.domain_overrides:
             cfg.events["base_com"].params["ranges"] = self.domain_overrides["base_com_ranges"]
+        if any(key in self.domain_overrides for key in (
+            "body_mass_log_scale_range", "actuator_kp_scale_range",
+            "actuator_kd_scale_range", "actuator_effort_scale_range",
+        )):
+            from mjlab.envs.mdp import dr
+            from mjlab.managers.event_manager import EventTermCfg
+            from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+            if "body_mass_log_scale_range" in self.domain_overrides:
+                cfg.events["project_body_inertia_randomization"] = EventTermCfg(
+                    mode="startup",
+                    func=dr.pseudo_inertia,
+                    params={
+                        "asset_cfg": SceneEntityCfg("robot", body_names=(".*",)),
+                        "alpha_range": self.domain_overrides["body_mass_log_scale_range"],
+                    },
+                )
+            actuator_cfg = SceneEntityCfg("robot", actuator_names=(".*",))
+            if "actuator_kp_scale_range" in self.domain_overrides or "actuator_kd_scale_range" in self.domain_overrides:
+                cfg.events["project_actuator_gain_randomization"] = EventTermCfg(
+                    mode="startup",
+                    func=dr.pd_gains,
+                    params={
+                        "asset_cfg": actuator_cfg,
+                        "kp_range": self.domain_overrides.get("actuator_kp_scale_range", (1.0, 1.0)),
+                        "kd_range": self.domain_overrides.get("actuator_kd_scale_range", (1.0, 1.0)),
+                        "operation": "scale",
+                    },
+                )
+            if "actuator_effort_scale_range" in self.domain_overrides:
+                cfg.events["project_actuator_effort_randomization"] = EventTermCfg(
+                    mode="startup",
+                    func=dr.effort_limits,
+                    params={
+                        "asset_cfg": actuator_cfg,
+                        "effort_limit_range": self.domain_overrides["actuator_effort_scale_range"],
+                        "operation": "scale",
+                    },
+                )
         cfg.scene.num_envs = 1
         cfg.auto_reset = False
         self.cfg = cfg
@@ -432,6 +491,11 @@ class PinnedGo2MjlabAdapter:
             ("encoder_bias", getattr(self.robot.data, "encoder_bias", None)),
             ("geom_friction", getattr(self.robot.data.model, "geom_friction", None)),
             ("body_ipos", getattr(self.robot.data.model, "body_ipos", None)),
+            ("body_mass", getattr(self.robot.data.model, "body_mass", None)),
+            ("body_inertia", getattr(self.robot.data.model, "body_inertia", None)),
+            ("actuator_gainprm", getattr(self.robot.data.model, "actuator_gainprm", None)),
+            ("actuator_biasprm", getattr(self.robot.data.model, "actuator_biasprm", None)),
+            ("actuator_forcerange", getattr(self.robot.data.model, "actuator_forcerange", None)),
         ):
             if value is None:
                 continue
