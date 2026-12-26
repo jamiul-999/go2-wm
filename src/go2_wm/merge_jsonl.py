@@ -96,7 +96,7 @@ def main():
     parser.add_argument("--input", action="append", required=True,
                         help="Input oracle-labeled JSONL; repeat once per split.")
     parser.add_argument("--output", required=True)
-    parser.add_argument("--expected-model", choices=["mlp", "ensemble", "jepa"], default=None)
+    parser.add_argument("--expected-model", choices=["mlp", "ensemble", "jepa", "visual_jepa"], default=None)
     parser.add_argument("--min-rows", type=int, default=1)
     args = parser.parse_args()
     print(json.dumps(

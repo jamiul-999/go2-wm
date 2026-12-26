@@ -8,15 +8,28 @@ import numpy as np
 DEFAULT_ACTION_LOW = np.asarray([-0.5, -0.5, -0.5], dtype=np.float32)
 DEFAULT_ACTION_HIGH = np.asarray([1.0, 0.5, 0.5], dtype=np.float32)
 
-def _score_population(predictor, obs, candidates, uncertainty_penalty=0.0):
+def _score_population(predictor, obs, candidates, uncertainty_penalty=0.0, initial_hidden=None):
     """Score an action-sequence population with batched model calls."""
     count, horizon, _ = candidates.shape
     obs_dim = int(predictor.obs_dim)
     states = np.broadcast_to(np.asarray(obs, dtype=np.float32), (count, obs_dim)).copy()
     total_return = np.zeros(count, dtype=np.float64)
     total_uncertainty = np.zeros(count, dtype=np.float64)
+    hidden = None
+    if hasattr(predictor, "predict_with_hidden"):
+        if initial_hidden is None:
+            raise ValueError("This world model requires an image-derived initial_hidden state")
+        h = np.asarray(initial_hidden, dtype=np.float32).reshape(-1)
+        hidden = np.broadcast_to(h, (count, len(h))).copy()
+    elif initial_hidden is not None:
+        raise ValueError("initial_hidden was supplied to a model without visual context")
     for step in range(horizon):
-        delta, reward, uncertainty = predictor.predict(states, candidates[:, step, :])
+        if hidden is None:
+            delta, reward, uncertainty = predictor.predict(states, candidates[:, step, :])
+        else:
+            delta, reward, uncertainty, hidden = predictor.predict_with_hidden(
+                states, candidates[:, step, :], hidden
+            )
         delta = np.asarray(delta, dtype=np.float32).reshape(count, obs_dim)
         reward = np.asarray(reward, dtype=np.float64).reshape(count)
         uncertainty = np.asarray(uncertainty, dtype=np.float64).reshape(count)
@@ -44,7 +57,7 @@ def cem_optimize(
     predictor, obs, horizon=12, population_size=256, elite_count=32,
     iterations=5, seed=2026, action_low=DEFAULT_ACTION_LOW,
     action_high=DEFAULT_ACTION_HIGH, initial_mean=None, initial_std=None,
-    min_std=0.02, uncertainty_penalty=0.0,
+    min_std=0.02, uncertainty_penalty=0.0, initial_hidden=None,
 ):
     """Optimize bounded high-level action sequences by predicted cost.
 
@@ -90,7 +103,8 @@ def cem_optimize(
         candidates = np.clip(mean[None, ...] + std[None, ...] * noise, low, high)
         candidates[0] = np.clip(incumbent if incumbent is not None else mean, low, high)
         order, raw_scores, objective_scores, info, margin, objective_margin = _score_population(
-            predictor, obs, candidates, uncertainty_penalty=uncertainty_penalty
+            predictor, obs, candidates, uncertainty_penalty=uncertainty_penalty,
+            initial_hidden=initial_hidden,
         )
         elite_idx = order[:elite_count]
         elites = candidates[elite_idx]
@@ -152,6 +166,10 @@ def run_closed_loop_cem(
         raise ValueError("max_steps must be positive")
     reset = adapter.reset(seed=seed)
     obs = np.asarray(reset["obs"], dtype=np.float32)
+    depth = reset.get("depth_frame")
+    depth_valid = reset.get("depth_valid_frame")
+    if hasattr(predictor, "encode_depth") and depth is None:
+        raise ValueError("Depth JEPA MPC requires camera capture; enable camera_depth")
     warm_mean = None
     rows = []
     for step in range(max_steps):
@@ -159,6 +177,8 @@ def run_closed_loop_cem(
             predictor, obs, horizon=horizon, population_size=population_size,
             elite_count=elite_count, iterations=iterations, seed=seed + step,
             action_low=action_low, action_high=action_high, initial_mean=warm_mean,
+            initial_hidden=(predictor.encode_depth(depth, depth_valid)
+                            if hasattr(predictor, "encode_depth") else None),
         )
         command = np.asarray(plan["action_sequence"][0], dtype=np.float32)
         transition = adapter.step(command)
@@ -176,6 +196,8 @@ def run_closed_loop_cem(
         seq = np.asarray(plan["action_sequence"], dtype=np.float32)
         warm_mean = np.concatenate((seq[1:], seq[-1:]), axis=0)
         obs = next_obs
+        if "depth_frame" in transition:
+            depth, depth_valid = transition["depth_frame"], transition.get("depth_valid_frame")
         if rows[-1]["terminated"] or rows[-1]["truncated"]:
             break
     return {
@@ -212,6 +234,10 @@ def run_closed_loop_risk_aware_cem(
         raise ValueError("risk_threshold must be in [0,1]")
     reset = adapter.reset(seed=seed)
     obs = np.asarray(reset["obs"], dtype=np.float32)
+    depth = reset.get("depth_frame")
+    depth_valid = reset.get("depth_valid_frame")
+    if hasattr(predictor, "encode_depth") and depth is None:
+        raise ValueError("Depth JEPA MPC requires camera capture; enable camera_depth")
     warm_mean = warm_std = None
     rows = []
     for step in range(max_steps):
@@ -221,6 +247,8 @@ def run_closed_loop_risk_aware_cem(
             elite_count=elite_count, iterations=iterations, seed=step_seed,
             action_low=action_low, action_high=action_high,
             initial_mean=warm_mean, initial_std=warm_std,
+            initial_hidden=(predictor.encode_depth(depth, depth_valid)
+                            if hasattr(predictor, "encode_depth") else None),
         )
         risk_row = {
             "obs": obs.tolist(),
@@ -239,6 +267,8 @@ def run_closed_loop_risk_aware_cem(
                 action_high=action_high, initial_mean=baseline["final_mean"],
                 initial_std=baseline["final_std"],
                 uncertainty_penalty=uncertainty_penalty,
+                initial_hidden=(predictor.encode_depth(depth, depth_valid)
+                                if hasattr(predictor, "encode_depth") else None),
             )
         command = np.asarray(chosen["action_sequence"][0], dtype=np.float32)
         transition = adapter.step(command)
@@ -261,6 +291,8 @@ def run_closed_loop_risk_aware_cem(
         warm_mean = np.concatenate((seq[1:], seq[-1:]), axis=0)
         warm_std = np.asarray(chosen["final_std"], dtype=np.float32)
         obs = next_obs
+        if "depth_frame" in transition:
+            depth, depth_valid = transition["depth_frame"], transition.get("depth_valid_frame")
         if rows[-1]["terminated"] or rows[-1]["truncated"]:
             break
     return {

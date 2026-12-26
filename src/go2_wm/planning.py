@@ -11,7 +11,7 @@ from .jepa import Encoder,Predictor,Decoder
 
 def validate_planning_checkpoint(kind, payload):
     """Fail closed unless a checkpoint matches the simulator-oracle planning contract."""
-    if kind not in ("mlp", "ensemble", "jepa"):
+    if kind not in ("mlp", "ensemble", "jepa", "visual_jepa"):
         raise ValueError("kind must be mlp, ensemble or jepa")
     obs_dim = int(payload.get("obs_dim", -1))
     action_dim = int(payload.get("action_dim", -1))
@@ -43,6 +43,13 @@ def validate_planning_checkpoint(kind, payload):
                 raise ValueError(f"Checkpoint {key} must have shape ({expected},).")
         if kind == "ensemble" and not payload.get("models"):
             raise ValueError("Ensemble checkpoint contains no member models.")
+    elif kind == "visual_jepa":
+        if payload.get("model_type") != "depth_action_conditioned_jepa":
+            raise ValueError("visual_jepa requires a depth_action_conditioned_jepa checkpoint")
+        for key, expected in (("obs_mean", obs_dim), ("obs_std", obs_dim),
+                              ("action_mean", action_dim), ("action_std", action_dim)):
+            if np.asarray(payload.get(key, [])).shape != (expected,):
+                raise ValueError(f"Visual JEPA checkpoint {key} must have shape ({expected},).")
     else:
         for key in ("obs_mean", "obs_std"):
             if np.asarray(payload.get(key, [])).shape != (obs_dim,):
@@ -71,9 +78,51 @@ class WorldModelPredictor:
             self.predictor=Predictor(p["latent_dim"],p["action_dim"]).to(self.device); self.predictor.load_state_dict(p["predictor"])
             self.decoder=Decoder(p["latent_dim"],p["obs_dim"]).to(self.device); self.decoder.load_state_dict(p["decoder"])
             self.encoder.eval(); self.predictor.eval(); self.decoder.eval()
-        else: raise ValueError("kind must be mlp, ensemble or jepa")
+        elif kind=="visual_jepa":
+            from .visual_jepa import DepthEncoder, FusionEncoder, ActionPredictor, StateDecoder
+            p=self.p; latent=int(p["latent_dim"])
+            self.depth_encoder=DepthEncoder(latent).to(self.device)
+            self.fusion=FusionEncoder(p["obs_dim"],latent).to(self.device)
+            self.predictor=ActionPredictor(latent,p["action_dim"]).to(self.device)
+            self.decoder=StateDecoder(latent,p["obs_dim"]).to(self.device)
+            for key,module in (("depth_encoder",self.depth_encoder),("fusion",self.fusion),
+                               ("predictor",self.predictor),("decoder",self.decoder)):
+                module.load_state_dict(p[key]); module.eval()
+        else: raise ValueError("kind must be mlp, ensemble, jepa or visual_jepa")
         self.obs_dim=int(self.p["obs_dim"]); self.action_dim=int(self.p["action_dim"])
+    def encode_depth(self,depth,valid=None):
+        if self.kind!="visual_jepa": raise RuntimeError("encode_depth requires visual_jepa")
+        d=np.asarray(depth,dtype=np.float32)
+        if d.ndim==3 and d.shape[-1]==1: d=d[...,0]
+        if d.ndim!=2: raise ValueError("depth must be [H,W]")
+        v=((d>0)&np.isfinite(d)).astype(np.float32) if valid is None else np.asarray(valid,dtype=np.float32)
+        if v.ndim==3 and v.shape[-1]==1: v=v[...,0]
+        if v.shape!=d.shape: raise ValueError("depth validity mask shape mismatch")
+        with torch.no_grad():
+            dt=torch.as_tensor(d[None],dtype=torch.float32,device=self.device)
+            vt=torch.as_tensor(v[None],dtype=torch.float32,device=self.device)
+            return self.depth_encoder(dt,vt).cpu().numpy()[0]
+    def predict_with_hidden(self,obs,action,hidden):
+        if self.kind!="visual_jepa": raise RuntimeError("predict_with_hidden requires visual_jepa")
+        o=np.asarray(obs,dtype=np.float32); a=np.asarray(action,dtype=np.float32); h=np.asarray(hidden,dtype=np.float32)
+        if o.ndim==1:o=o[None,:]
+        if a.ndim==1:a=a[None,:]
+        if h.ndim==1:h=np.broadcast_to(h,(len(o),len(h))).copy()
+        if o.shape!=(len(a),self.obs_dim) or a.shape[1]!=self.action_dim or h.shape[0]!=len(o):
+            raise ValueError("visual JEPA batched inputs have incompatible shapes")
+        p=self.p
+        with torch.no_grad():
+            ot=torch.as_tensor((o-p["obs_mean"])/p["obs_std"],dtype=torch.float32,device=self.device)
+            at=torch.as_tensor((a-p["action_mean"])/p["action_std"],dtype=torch.float32,device=self.device)
+            ht=torch.as_tensor(h,dtype=torch.float32,device=self.device)
+            z=self.fusion(ot,ht); out=self.predictor(z,at); zn=out[:,:-1]
+            delta=self.decoder(z,zn).cpu().numpy()*p["obs_std"]
+            reward=out[:,-1].cpu().numpy()
+        return delta,reward,np.zeros(len(o),dtype=np.float32),zn.cpu().numpy()
     def predict(self,obs,action):
+        if self.kind=="visual_jepa":
+            raise RuntimeError("visual_jepa requires image-derived hidden state; use predict_with_hidden")
+
         o=np.asarray(obs,dtype=np.float32); a=np.asarray(action,dtype=np.float32)
         if o.ndim==1:o=o[None,:]
         if a.ndim==1:a=a[None,:]
@@ -136,7 +185,7 @@ def score_candidates(predictor,obs,candidates):
 
 def generate_candidate_population(
     predictor, obs, base_action, n_candidates=128, horizon=10, seed=2026,
-    generator="cem", elite_count=None, iterations=4,
+    generator="cem", elite_count=None, iterations=4, initial_hidden=None,
 ):
     """Build the finite candidate set used by model selection and simulator oracle.
 
@@ -148,7 +197,14 @@ def generate_candidate_population(
         raise ValueError("n_candidates must be >=2 and horizon must be positive")
     if generator == "uniform":
         candidates = make_candidates(base_action, n_candidates, horizon, seed)
-        order, scores, info, margin = score_candidates(predictor, obs, candidates)
+        if hasattr(predictor, "predict_with_hidden"):
+            if initial_hidden is None: raise ValueError("visual_jepa candidate generation requires initial_hidden")
+            from .cem import _score_population
+            order, scores, _, info, margin, _ = _score_population(
+                predictor, obs, candidates, initial_hidden=initial_hidden
+            )
+        else:
+            order, scores, info, margin = score_candidates(predictor, obs, candidates)
         return candidates, scores, info, order, margin, {
             "generator": "uniform", "iterations": 0, "elite_count": None
         }
@@ -167,7 +223,7 @@ def generate_candidate_population(
     plan = cem_optimize(
         predictor, obs, horizon=horizon, population_size=n_candidates,
         elite_count=elites, iterations=iterations, seed=seed,
-        initial_mean=initial_mean,
+        initial_mean=initial_mean, initial_hidden=initial_hidden,
     )
     candidates = np.asarray(plan["final_population_sequences"], dtype=np.float32)
     scores = np.asarray(plan["final_population_scores"], dtype=np.float32)
@@ -215,10 +271,24 @@ def generate_decisions(
                 raise ValueError(f"{eid}: action dimension does not match predictor")
             for t in range(0, len(obs), stride):
                 decision_seed = int(seed + len(rows))
+                initial_hidden = None
+                visual_context_timestamp = None
+                if kind == "visual_jepa":
+                    for key in ("depth", "depth_timestamps", "observation_timestamps"):
+                        if key not in g: raise ValueError(f"{eid}: visual_jepa requires {key}")
+                    source_time=float(g["observation_timestamps"][t])
+                    frame_times=np.asarray(g["depth_timestamps"],dtype=np.float64)
+                    frame_index=int(np.searchsorted(frame_times,source_time,side="right")-1)
+                    if frame_index<0: raise ValueError(f"{eid}:{t}: no causal depth frame")
+                    depth=np.asarray(g["depth"][frame_index],dtype=np.float32)
+                    valid=np.asarray(g["depth_valid"][frame_index],dtype=np.float32) if "depth_valid" in g else None
+                    initial_hidden=predictor.encode_depth(depth,valid)
+                    visual_context_timestamp=float(frame_times[frame_index])
                 candidates, scores, info, order, margin, generation = (
                     generate_candidate_population(
                         predictor, obs[t], actions[t], n_candidates, horizon,
                         decision_seed, candidate_generator, elite_count, iterations,
+                        initial_hidden=initial_hidden,
                     )
                 )
                 # Predictions/uncertainty are pre-decision features. No oracle
@@ -241,6 +311,7 @@ def generate_decisions(
                     "second_best_predicted_cost": float(scores[order[1]]),
                     "predicted_margin": float(margin),
                     "candidate_generation": generation,
+                    "visual_context_timestamp": visual_context_timestamp,
                     "source_metadata": meta,
                     "model_type": kind,
                     "oracle_context": {
@@ -273,7 +344,7 @@ def generate_decisions(
 def main_generate():
     p=argparse.ArgumentParser()
     p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
-    p.add_argument("--model",choices=["mlp","ensemble","jepa"],required=True)
+    p.add_argument("--model",choices=["mlp","ensemble","jepa","visual_jepa"],required=True)
     p.add_argument("--output",required=True); p.add_argument("--split")
     p.add_argument("--split-name",default="test_id")
     p.add_argument("--candidates",type=int,default=128)
