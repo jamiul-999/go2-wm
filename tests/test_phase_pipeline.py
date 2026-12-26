@@ -5,6 +5,7 @@ from go2_wm.risk import _features
 class DummyPredictor:
     def predict(self, obs, action):
         a=np.asarray(action,dtype=np.float32)
+        if a.ndim==1: a=a[None,:]
         reward=-(a[:,0]**2+a[:,1]**2+a[:,2]**2)
         return np.zeros((len(a),len(obs)),np.float32),reward,np.full(len(a),.2,np.float32)
 
