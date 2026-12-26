@@ -20,11 +20,13 @@ Joint order expected by the first adapter: FR hip/thigh/calf, FL hip/thigh/calf,
 
 ## Acquire and extract QuadSLAM
 
-The dataset repository README links the ROS1 bag files. Download one sequence first; the README reports Road00 is 12.1 GB. Do not download all 22 sequences before the single-sequence extraction and QC pass.
+The dataset repository README links the ROS1 bag files. Download one sequence first; the README reports Road00 is 12.1 GB. Do not download all 22 sequences before the single-sequence extraction and QC pass. Check the dataset repository's current license and citation terms before research use or redistribution; do not rehost the raw bag files.
 
 The extractor requires a sourced ROS1 Noetic environment with rosbag and the QuadSLAM unitree_legged_msgs message package built and available. It reads only /low_state. LiDAR and /sport_mode_state are not required for the first proprioceptive experiment. Bag record timestamps are used and samples are downsampled to 50 Hz to match the simulator's 0.02-second control interval.
 
 ~~~bash
+sha256sum /data/QuadSLAM/Road00.bag > outputs/phase11/raw/road00.sha256
+
 python scripts/phase11_extract_quadslam_ros1.py \
   --bag /data/QuadSLAM/Road00.bag \
   --output outputs/phase11/raw/road00_50hz.npz \
