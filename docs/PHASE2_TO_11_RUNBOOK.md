@@ -213,7 +213,7 @@ Finite-set regret for a decision is the oracle cost of the model-selected candid
 
 ```bash
 go2wm-train-risk train --decisions outputs/decisions_all_labeled.jsonl \
-  --split outputs/splits.json --output checkpoints/decision_risk.json --epsilon 0.1
+  --split outputs/splits.json --output checkpoints/decision_risk.json --epsilon-quantile 0.90
 go2wm-train-risk evaluate --decisions outputs/decisions_all_labeled.jsonl \
   --split outputs/splits.json --checkpoint checkpoints/decision_risk.json \
   --split-name test_id --output outputs/risk_test_id.json
