@@ -13,6 +13,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import random
 import subprocess
 import sys
 from dataclasses import asdict, fields, is_dataclass
@@ -31,6 +32,8 @@ def parse_args():
     p.add_argument("--task", default="Unitree-GO2-Flat")
     p.add_argument("--steps", type=int, default=500)
     p.add_argument("--seed", type=int, default=123)
+    p.add_argument("--domain-config", type=Path, default=None,
+                    help="Optional JSON overrides for startup domain randomization.")
     p.add_argument(
         "--render",
         action="store_true",
@@ -223,8 +226,34 @@ def main():
     import src.tasks  # noqa: F401
 
     configure_torch_backends()
+    # Seed before ManagerBasedRlEnv construction: startup friction, encoder-bias,
+    # and base-COM randomization are applied during environment initialization.
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
     env_cfg = load_env_cfg(args.task, play=True)
+    domain_overrides = {}
+    if args.domain_config is not None:
+        domain_overrides = json.loads(args.domain_config.read_text())
+        if "foot_friction_ranges" in domain_overrides:
+            values = tuple(float(x) for x in domain_overrides["foot_friction_ranges"])
+            if len(values) != 2 or values[0] <= 0 or values[1] < values[0]:
+                raise ValueError("foot_friction_ranges must be positive [low, high].")
+            env_cfg.events["foot_friction"].params["ranges"] = values
+        if "encoder_bias_range" in domain_overrides:
+            values = tuple(float(x) for x in domain_overrides["encoder_bias_range"])
+            if len(values) != 2 or values[1] < values[0]:
+                raise ValueError("encoder_bias_range must be [low, high].")
+            env_cfg.events["encoder_bias"].params["bias_range"] = values
+        if "base_com_ranges" in domain_overrides:
+            values = {int(k): tuple(float(x) for x in v)
+                      for k, v in domain_overrides["base_com_ranges"].items()}
+            if set(values) - {0, 1, 2} or any(len(v) != 2 or v[1] < v[0] for v in values.values()):
+                raise ValueError("base_com_ranges keys must be 0,1,2 and values [low, high].")
+            env_cfg.events["base_com"].params["ranges"] = values
     env_cfg.scene.num_envs = 1
     env_cfg.auto_reset = False
     agent_cfg = load_rl_cfg(args.task)
@@ -505,6 +534,7 @@ def main():
             ),
         },
         "randomization_events": randomization_events,
+        "domain_randomization_overrides": domain_overrides,
         "domain_randomization_arrays_saved": sorted(domain_snapshot.keys()),
         "ground_truth_fields": state_fields,
         "terminated": bool(terminated_rows[-1]),
@@ -512,6 +542,7 @@ def main():
         "rendered_frames": len(frames),
         "notes": [
             "One rollout is one episode; episode_id is 0 throughout.",
+            "Python/NumPy/PyTorch are seeded before environment construction for reproducible startup randomization.",
             "Raw simulator ground truth is stored separately from policy observations.",
             "The critic observation's foot_contact_forces term is transformed; "
             "ground_truth__foot_force contains raw contact-sensor values.",
