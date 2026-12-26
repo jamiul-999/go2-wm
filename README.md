@@ -7,6 +7,8 @@
 The main platform is the **Unitree Go2 quadruped** in the official [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab) simulation stack. The central contribution is decision-aware reliability assessment, not merely training a new world-model architecture.
 
 ## Research design and phases
+
+The repository now includes runnable code and a command-by-command [Phases 2–11 runbook](docs/PHASE2_TO_11_RUNBOOK.md). Code readiness is separate from experimental completion: simulation data collection, world-model training, counterfactual oracle evaluation and all reported results still need to be run and inspected.
 Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret definition, anti-leakage rules and metrics. Read [the revised phase plan](docs/PHASES_1_TO_5.md) for implementation steps and exit criteria.
 
 | Phase | Purpose |
@@ -23,7 +25,7 @@ Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret defin
 | 10 | Risk-triggered planner intervention and ablations |
 | 11 | Conditional sim-to-real evaluation |
 
-**Status caution:** repository utilities and scaffolding are not evidence that Go2 simulation, dataset collection, JEPA training, MPC regret evaluation or physical-robot experiments have run. No fabricated Go2 trajectories or pretrained Go2 policy are included.
+**Status caution:** software pipeline and synthetic software tests do not establish Go2 simulation validity or scientific results. The running Kaggle Phase 1 job must finish and its artifacts must be inspected. Phases 2–10 remain experiment/data dependent; Phase 11 is conditional on physical Go2 data or hardware and must be marked not conducted without it.
 
 ## Architecture strategy
 Compare sequentially under matched inputs, episode splits and action horizons:
@@ -39,6 +41,8 @@ Action conditioning is required for every planning model. Ensemble disagreement 
 Open [`notebooks/01_go2_phase1_kaggle.ipynb`](notebooks/01_go2_phase1_kaggle.ipynb) in Kaggle and follow [`docs/KAGGLE_PHASE1.md`](docs/KAGGLE_PHASE1.md). The notebook clones and records the official simulator revision, installs pinned dependencies, trains a Go2 velocity policy, and records a short checkpoint-backed rollout. Phase 1 is not complete until the Kaggle run and rollout have been inspected.
 
 ## Quick start
+
+For the complete command sequence from Phase 2 through Phase 11, follow [PHASE2_TO_11_RUNBOOK.md](docs/PHASE2_TO_11_RUNBOOK.md). It reuses the existing PPO checkpoint and does not retrain the controller.
 1. Read [RESEARCH_DESIGN.md](docs/RESEARCH_DESIGN.md), [the phase plan](docs/PHASES_1_TO_5.md) and [the integration guide](docs/GO2_MJLAB_INTEGRATION.md).
 2. Set up the official simulator using its current upstream instructions. Pin the exact upstream commit and package versions.
 3. Copy configs/dataset.example.yaml to a private run configuration and fill in actual task/checkpoint details.
