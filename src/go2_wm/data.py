@@ -12,7 +12,9 @@ REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
 OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps", "timestamps",
             "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
             "next_ground_truth_joint_pos", "next_ground_truth_joint_vel", "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
-            "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w")
+            "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w",
+            "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps",
+            "contact_state", "contact_force", "contact_timestamps")
 
 
 def _json_default(value):
@@ -58,12 +60,36 @@ def validate_episode(record: Mapping[str, object]) -> int:
                 "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w"):
         if key in record and len(_array(record[key], key)) != n:
             raise ValueError(f"{key} must have one row per transition ({n})")
-    for key in ("rgb", "depth", "frame_timestamps"):
-        if key in record and len(_array(record[key], key)) == 0:
-            raise ValueError(f"{key} is present but empty")
-    if "rgb" in record and "frame_timestamps" in record and len(record["rgb"]) != len(record["frame_timestamps"]):
+    # Asynchronous modalities retain their native sample count and clock.
+    stream_pairs = {
+        "imu_accel": "imu_timestamps", "imu_gyro": "imu_timestamps",
+        "rgb": "rgb_timestamps", "depth": "depth_timestamps",
+        "contact_state": "contact_timestamps", "contact_force": "contact_timestamps",
+    }
+    for stream, timestamp_key in stream_pairs.items():
+        if stream not in record:
+            continue
+        values = _array(record[stream], stream)
+        if values.ndim < 1 or len(values) == 0:
+            raise ValueError(f"{stream} is present but empty")
+        if stream in ("rgb", "depth") and timestamp_key not in record and "frame_timestamps" in record:
+            timestamp_key = "frame_timestamps"
+        if timestamp_key not in record:
+            raise ValueError(f"{stream} requires {timestamp_key} for temporal alignment")
+        timestamps = _array(record[timestamp_key], timestamp_key).reshape(-1)
+        if len(values) != len(timestamps):
+            raise ValueError(f"{stream} has {len(values)} samples but {timestamp_key} has {len(timestamps)}")
+        if len(timestamps) > 1 and np.any(np.diff(timestamps) <= 0):
+            raise ValueError(f"{timestamp_key} must be strictly increasing")
+    for timestamp_key in ("imu_timestamps", "rgb_timestamps", "depth_timestamps", "contact_timestamps", "frame_timestamps"):
+        if timestamp_key in record and len(_array(record[timestamp_key], timestamp_key)) == 0:
+            raise ValueError(f"{timestamp_key} is present but empty")
+    for key in ("imu_accel", "imu_gyro", "contact_force"):
+        if key in record and (np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3):
+            raise ValueError(f"{key} must have shape [samples, 3]")
+    if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record and len(record["rgb"]) != len(record["frame_timestamps"]):
         raise ValueError("rgb and frame_timestamps must have equal frame counts")
-    if "depth" in record and "frame_timestamps" in record and len(record["depth"]) != len(record["frame_timestamps"]):
+    if "depth" in record and "frame_timestamps" in record and "depth_timestamps" not in record and len(record["depth"]) != len(record["frame_timestamps"]):
         raise ValueError("depth and frame_timestamps must have equal frame counts")
     return n
 
@@ -87,7 +113,10 @@ def write_episode(shard_path: str | Path, episode_id: str, record: Mapping[str, 
             arr = _array(record[key], key)
             compression = "gzip" if arr.ndim >= 1 and arr.size > 64 else None
             group.create_dataset(key, data=arr, compression=compression, shuffle=bool(compression))
-        h5.attrs["schema_version"] = "1.0"
+        v11_fields = {"imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps", "contact_state", "contact_force", "contact_timestamps"}
+        version = "1.1" if v11_fields.intersection(record) else "1.0"
+        previous = str(h5.attrs.get("schema_version", version))
+        h5.attrs["schema_version"] = "1.1" if "1.1" in (previous, version) else "1.0"
         h5.attrs["episode_storage"] = "one group per complete episode"
 
 
