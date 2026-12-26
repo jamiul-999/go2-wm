@@ -81,7 +81,7 @@ Pull the repository branch containing the fixes, or use the corresponding update
 ~~~bash
 cd /kaggle/working/go2-wm
 git fetch origin
-git checkout codex/phase4-postphase8-alignment
+git checkout codex/research-proposal-alignment
 git pull --ff-only
 python -m pip install -e . --no-deps
 ~~~
@@ -154,48 +154,36 @@ for group in train validation test_id test_ood; do
 done
 ~~~
 
-First run exactly one test-ID oracle decision. The script must be run from the **same pinned Unitree mjlab checkout** used to collect the source rollouts:
+The held-out ID oracle replay has already been run in Kaggle. The user reports:
+- One timestep-zero smoke record passed.
+- Nine nonzero-timestep records at timesteps 100, 200, ..., 900 passed.
+- Each record evaluated 16 candidates.
+- Maximum candidate replay-state error was 0.0 for every record.
 
-~~~bash
-export GO2_WM_DIR=/kaggle/working/go2-wm
-export GO2_POLICY_CHECKPOINT=/kaggle/working/go2_phase1_artifacts/go2_policy.pt
-cd /kaggle/working/unitree_rl_mjlab
-python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
-  --decisions "$GO2_WM_DIR/outputs/phase8/decisions_test_id.jsonl" \
-  --output "$GO2_WM_DIR/outputs/phase8/oracle_test_id.jsonl" \
-  --start 0 --stop 1
-~~~
+The nine nonzero records are in `oracle_test_id_remaining.jsonl`; the zero-prefix record is in `oracle_test_id_smoke.jsonl`. Merge and verify them once; do not rerun these ID decisions:
 
-Proceed only if the replay error is at or below the configured threshold and the state-reconstruction gate passes. If it fails, stop; do not raise the tolerance just to obtain labels.
-
-A timestep-zero replay does **not** test prefix reconstruction. Run a second smoke test using a decision whose recorded timestep is nonzero. With this hand-off's `--stride 100` generation, decision row index 1 is expected to be timestep 100 in the first episode; verify that in the JSONL before running:
-
-~~~bash
-python - <<'PY'
+~~~python
+from pathlib import Path
 import json
-p="/kaggle/working/go2-wm/outputs/phase8/decisions_test_id.jsonl"
-rows=[json.loads(x) for x in open(p) if x.strip()]
-print([(i, r["decision_id"], r["timestep"], len(r["oracle_context"]["replay_prefix_commands"]))
-       for i, r in enumerate(rows[:3])])
-assert len(rows) > 1 and rows[1]["timestep"] > 0
-PY
-python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
-  --decisions "$GO2_WM_DIR/outputs/phase8/decisions_test_id.jsonl" \
-  --output "$GO2_WM_DIR/outputs/phase8/oracle_test_id_nonzero_smoke.jsonl" \
-  --start 1 --stop 2
+
+root = Path("/kaggle/working/go2-wm/outputs/phase8")
+rows = []
+for name in ("oracle_test_id_smoke.jsonl", "oracle_test_id_remaining.jsonl"):
+    with (root / name).open() as f:
+        rows.extend(json.loads(line) for line in f if line.strip())
+rows.sort(key=lambda row: row["timestep"])
+assert len(rows) == 10
+assert len({row["timestep"] for row in rows}) == 10
+assert all(len(row["candidate_costs"]) == 16 for row in rows)
+max_error = max(max(row["candidate_replay_state_errors"]) for row in rows)
+assert max_error == 0.0, max_error
+with (root / "oracle_test_id.jsonl").open("w") as f:
+    for row in rows:
+        f.write(json.dumps(row) + "\\n")
+print("ID oracle records:", len(rows), "candidate replays:", 160, "max error:", max_error)
 ~~~
 
-Both the original source replay and every candidate replay must pass. Record the nonzero prefix length and all replay errors. Do not start the full oracle batch unless both smoke tests pass.
-
-After the smoke test passes, finish the oracle records for each group. The runner resumes from existing decision IDs, so it is safe to call again with the full range:
-
-~~~bash
-for group in train validation test_id test_ood; do
-  python "$GO2_WM_DIR/scripts/phase8_run_oracle_jsonl.py" \
-    --decisions "$GO2_WM_DIR/outputs/phase8/decisions_${group}.jsonl" \
-    --output "$GO2_WM_DIR/outputs/phase8/oracle_${group}.jsonl"
-done
-~~~
+Next, run the OOD, train and validation oracle batches. Keep each output in a separate JSONL file and preserve the existing ID records. The runner's resume behavior allows safe continuation; verify exact decision-ID coverage before attaching labels.
 
 Attach labels. The updated command now refuses to silently drop unlabeled decisions:
 
