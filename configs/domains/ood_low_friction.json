@@ -1,0 +1,26 @@
+{
+  "name": "ood_low_foot_friction",
+  "description": "Held-out low foot/terrain friction range; keep the task and controller fixed.",
+  "foot_friction_ranges": [
+    0.15,
+    0.25
+  ],
+  "encoder_bias_range": [
+    -0.015,
+    0.015
+  ],
+  "base_com_ranges": {
+    "0": [
+      -0.05,
+      0.05
+    ],
+    "1": [
+      -0.05,
+      0.05
+    ],
+    "2": [
+      -0.05,
+      0.05
+    ]
+  }
+}
