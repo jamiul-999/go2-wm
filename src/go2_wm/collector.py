@@ -11,15 +11,15 @@ class Go2Adapter(Protocol):
     """Project interface. This is not a native mjlab API."""
 
     def reset(self, seed: int | None = None) -> dict[str, Any]:
-        """Return {'obs': policy_observation, optional 'ground_truth_obs': ...}."""
+        """Return the initial policy observation."""
         ...
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
-        """Return obs_next, action, reward, terminated, truncated and optional sensor fields.
+        """Return next_obs, action, reward, terminated, truncated.
 
-        Must capture terminal obs before a vectorized environment auto-resets.
-        'action' is the model action; also return 'low_level_action' and/or
-        'high_level_command' to preserve their semantics separately.
+        Optional per-transition fields: ground_truth_obs (state at t),
+        high_level_command, low_level_action, sim_timestamp. A fixed verified
+        locomotion policy must map the command to actuator actions.
         """
         ...
 
@@ -32,62 +32,50 @@ class Go2Adapter(Protocol):
 
 def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
                     max_steps: int, seed: int | None = None):
-    """Collect one episode from an already-implemented adapter.
+    """Collect one episode from an implemented adapter.
 
     command_schedule(step_index) returns a high-level command vector. No random
-    actuator-space fallback is provided: the adapter must use a verified policy.
+    actuator-space fallback is provided. The adapter owns the pinned mjlab API
+    integration and must preserve terminal observations before vector auto-reset.
     """
-    initial = adapter.reset(seed=seed)
-    obs = np.asarray(initial["obs"], dtype=np.float32)
+    reset_result = adapter.reset(seed=seed)
+    obs = np.asarray(reset_result["obs"], dtype=np.float32)
     records = {key: [] for key in (
         "obs", "actions", "rewards", "next_obs", "terminated", "truncated"
     )}
-    optional = ("ground_truth_obs", "high_level_commands", "low_level_actions",
-                "rgb", "depth", "frame_timestamps", "sim_timestamps")
-    records.update({key: [] for key in optional})
-    present = {key: key in initial for key in optional}
-    for key in optional:
-        if present[key] and key == "ground_truth_obs":
-            # Ground truth is state at t, retained only for evaluation.
-            records[key].append(np.asarray(initial[key]))
+    optional_map = {
+        "ground_truth_obs": "ground_truth_obs",
+        "high_level_commands": "high_level_command",
+        "low_level_actions": "low_level_action",
+        "sim_timestamps": "sim_timestamp",
+    }
+    for key in optional_map:
+        records[key] = []
     for step_idx in range(max_steps):
         command = np.asarray(command_schedule(step_idx), dtype=np.float32)
         transition = adapter.step(command)
         next_obs = np.asarray(transition["next_obs"], dtype=np.float32)
-        action = np.asarray(transition["action"], dtype=np.float32)
         records["obs"].append(obs)
-        records["actions"].append(action)
+        records["actions"].append(np.asarray(transition["action"], dtype=np.float32))
         records["rewards"].append(float(transition["reward"]))
         records["next_obs"].append(next_obs)
         records["terminated"].append(bool(transition["terminated"]))
         records["truncated"].append(bool(transition.get("truncated", False)))
-        for key in optional:
-            if key in transition:
-                if key not in ("ground_truth_obs", "high_level_commands", "low_level_actions"):
-                    # Sensor streams can run slower than control; they are stored as
-                    # episode-level aligned samples with their own timestamps.
-                    records[key].append(np.asarray(transition[key]))
-                else:
-                    records[key].append(np.asarray(transition[key]))
-                present[key] = True
-            elif key in ("high_level_commands", "low_level_actions") and key in transition:
-                records[key].append(np.asarray(transition[key]))
+        for dataset_key, transition_key in optional_map.items():
+            if transition_key in transition:
+                records[dataset_key].append(np.asarray(transition[transition_key]))
         obs = next_obs
         if transition["terminated"] or transition.get("truncated", False):
             break
-    # Keep only optional fields that were emitted on every transition. A slower
-    # camera stream should be aggregated by the adapter and returned separately
-    # after rollout, with matching frame_timestamps.
-    for key in optional:
-        if not records[key]:
-            records.pop(key)
-        elif key in ("rgb", "depth", "frame_timestamps") and len(records[key]) != len(records["obs"]):
-            # Camera stream may be lower-rate; adapter should provide a complete
-            # episode-level sequence via final_episode_sensors().
+    # Optional transition streams must be complete and aligned; omit sparse
+    # values rather than silently writing arrays with different transition counts.
+    n = len(records["obs"])
+    for key in optional_map:
+        if len(records[key]) != n:
             records.pop(key)
     validate_episode(records)
     metadata = adapter.metadata()
-    metadata.update({"episode_id": episode_id, "seed": seed, "steps": len(records["obs"])})
+    metadata.update({"episode_id": episode_id, "seed": seed, "steps": n})
     return records, metadata
 
 
