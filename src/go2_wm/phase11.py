@@ -8,14 +8,38 @@ import numpy as np
 FEATURE_NAMES = (["gyro_x","gyro_y","gyro_z","gravity_x","gravity_y","gravity_z"]
  + [f"joint_pos_{i}" for i in range(12)] + [f"joint_vel_{i}" for i in range(12)])
 FEATURE_GROUPS = {"imu_gyro":(0,3),"projected_gravity":(3,6),"joint_position":(6,18),"joint_velocity":(18,30)}
-SIM_SHARED_INDICES = np.asarray(list(range(6))+list(range(8,32)),dtype=np.int64)
+CANONICAL_JOINT_NAMES = [f"{leg}_{joint}_joint" for leg in ("FR","FL","RR","RL") for joint in ("hip","thigh","calf")]
 
-def project_sim_state(obs):
-    x=np.asarray(obs,dtype=np.float32)
-    if x.ndim!=2 or x.shape[1]!=44: raise ValueError(f"Expected simulator state [N,44], got {x.shape}")
-    y=x[:,SIM_SHARED_INDICES]
-    if not np.isfinite(y).all(): raise ValueError("Simulator state contains NaN/Inf")
-    return y
+def _rotation_from_quaternion_wxyz(q):
+    q=np.asarray(q,dtype=np.float64)
+    if q.ndim!=2 or q.shape[1]!=4: raise ValueError("base quaternion must be [N,4] in wxyz order")
+    norm=np.linalg.norm(q,axis=1,keepdims=True)
+    if np.any(~np.isfinite(norm)) or np.any(norm<1e-8): raise ValueError("Invalid base quaternion")
+    w,x,y,z=(q/norm).T
+    R=np.empty((len(q),3,3),dtype=np.float64)
+    R[:,0,0]=1-2*(y*y+z*z); R[:,0,1]=2*(x*y-z*w); R[:,0,2]=2*(x*z+y*w)
+    R[:,1,0]=2*(x*y+z*w); R[:,1,1]=1-2*(x*x+z*z); R[:,1,2]=2*(y*z-x*w)
+    R[:,2,0]=2*(x*z-y*w); R[:,2,1]=2*(y*z+x*w); R[:,2,2]=1-2*(x*x+y*y)
+    return R
+
+def compose_sim_state(base_pose_w,base_velocity_w,joint_pos,joint_vel,joint_names):
+    pose=np.asarray(base_pose_w,dtype=np.float64)
+    vel=np.asarray(base_velocity_w,dtype=np.float64)
+    q=np.asarray(joint_pos,dtype=np.float32); dq=np.asarray(joint_vel,dtype=np.float32)
+    if pose.ndim!=2 or pose.shape[1]!=7: raise ValueError("base_pose_w must be [N,7] (xyz + quaternion wxyz)")
+    if vel.shape!=(len(pose),6): raise ValueError("base_velocity_w must be [N,6] (world linear + angular)")
+    if q.shape!=(len(pose),12) or dq.shape!=q.shape: raise ValueError("joint_pos/joint_vel must be [N,12]")
+    names=list(joint_names)
+    if len(names)!=12 or len(set(names))!=12: raise ValueError("joint_names_entity_order must contain 12 unique joint names")
+    missing=[n for n in CANONICAL_JOINT_NAMES if n not in names]
+    if missing: raise ValueError(f"Simulator joint order missing canonical Go2 joints: {missing}")
+    order=[names.index(n) for n in CANONICAL_JOINT_NAMES]
+    R=_rotation_from_quaternion_wxyz(pose[:,3:7])
+    gyro_body=np.einsum("nji,nj->ni",R,vel[:,3:6])
+    gravity_body=np.einsum("nji,j->ni",R,np.asarray([0.,0.,-1.]))
+    state=np.concatenate([gyro_body,gravity_body,q[:,order],dq[:,order]],axis=1).astype(np.float32)
+    if not np.isfinite(state).all(): raise ValueError("Raw simulator state contains NaN/Inf")
+    return state
 
 def compose_real_state(gyro_body,gravity_body,joint_pos,joint_vel):
     arrays=[np.asarray(x,dtype=np.float32) for x in (gyro_body,gravity_body,joint_pos,joint_vel)]
@@ -44,9 +68,17 @@ def prepare_sim_shard(source_shard,output_shard):
         if "episodes" not in src: raise ValueError("Source shard has no episodes group")
         for eid in sorted(src["episodes"].keys()):
             g=src["episodes"][eid]
-            obs=project_sim_state(g["obs"][...]); nxt=project_sim_state(g["next_obs"][...])
-            if len(obs)!=len(nxt): raise ValueError(f"{eid}: obs/next_obs length mismatch")
             meta=json.loads(g.attrs.get("metadata_json","{}"))
+            required=("ground_truth_base_pose_w","ground_truth_base_velocity_w","ground_truth_joint_pos","ground_truth_joint_vel")
+            missing=[k for k in required if k not in g]
+            if missing: raise ValueError(f"{eid}: raw simulator ground truth missing {missing}; reconvert rollout NPZs with the updated conversion.py")
+            joint_names=meta.get("joint_names_entity_order")
+            if not joint_names: raise ValueError(f"{eid}: joint_names_entity_order missing from metadata; reconvert with the updated converter")
+            obs=compose_sim_state(g["ground_truth_base_pose_w"][...],g["ground_truth_base_velocity_w"][...],
+                                  g["ground_truth_joint_pos"][...],g["ground_truth_joint_vel"][...],joint_names)
+            nxt=compose_sim_state(g["next_ground_truth_base_pose_w"][...],g["next_ground_truth_base_velocity_w"][...],
+                                  g["next_ground_truth_joint_pos"][...],g["next_ground_truth_joint_vel"][...],joint_names)
+            if len(obs)!=len(nxt): raise ValueError(f"{eid}: obs/next_obs length mismatch")
             ts=g["sim_timestamps"][...] if "sim_timestamps" in g else np.arange(len(obs),dtype=np.float64)*float(meta.get("control_dt_seconds",.02))
             _write_episode(dst,eid,obs,nxt,ts,{"data_domain":"simulation","source_episode":eid,"source_metadata":meta,"feature_schema":"go2_shared_proprio_30_v1"})
             count+=1
