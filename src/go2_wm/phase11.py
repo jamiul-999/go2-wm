@@ -208,14 +208,62 @@ def evaluate_real(real_shard,checkpoint,output,horizons=(1,5,10,25)):
     Path(output).parent.mkdir(parents=True,exist_ok=True); Path(output).write_text(json.dumps(report,indent=2))
     return report
 
+def evaluate_sim(sim_shard,split_json,checkpoint,split_name,output,horizons=(1,5,10,25)):
+    """Evaluate the same state-only checkpoint on held-out simulator episodes."""
+    try:
+        import torch
+        from torch import nn
+    except ImportError as exc: raise RuntimeError("Install go2-wm[model]") from exc
+    p=torch.load(checkpoint,map_location="cpu",weights_only=False)
+    if p.get("model_type")!="state_only_mlp_30d" or p.get("action_conditioning") is not False:
+        raise ValueError("Expected Phase 11 30-D state-only checkpoint")
+    split=json.loads(Path(split_json).read_text())["splits"]
+    if split_name not in split: raise ValueError(f"Unknown split {split_name!r}")
+    device="cuda" if torch.cuda.is_available() else "cpu"
+    model=nn.Sequential(nn.Linear(30,p["hidden"]),nn.SiLU(),nn.Linear(p["hidden"],p["hidden"]),nn.SiLU(),nn.Linear(p["hidden"],30)).to(device)
+    model.load_state_dict(p["state_dict"]); model.eval()
+    xm,xs,ym,ys=[np.asarray(p[k]) for k in ("x_mean","x_std","y_mean","y_std")]
+    reports=[]; all_err=[]
+    with h5py.File(sim_shard,"r") as h5:
+        for eid in split[split_name]:
+            g=h5["episodes"][eid]
+            obs=np.asarray(g["obs"],np.float32); nxt=np.asarray(g["next_obs"],np.float32)
+            x=torch.tensor((obs-xm)/xs,dtype=torch.float32,device=device)
+            with torch.no_grad(): delta=model(x).cpu().numpy()*ys+ym
+            err=delta-(nxt-obs); all_err.append(err); multi={}
+            for horizon in horizons:
+                vals=[]
+                for start in range(max(0,len(obs)-horizon+1)):
+                    state=obs[start].copy()
+                    for _ in range(horizon):
+                        inp=torch.tensor(((state-xm)/xs)[None],dtype=torch.float32,device=device)
+                        with torch.no_grad(): d=model(inp).cpu().numpy()[0]*ys+ym
+                        state=state+d
+                    vals.append(state-nxt[start+horizon-1])
+                multi[str(horizon)]=float(np.sqrt(np.mean(np.asarray(vals)**2))) if vals else None
+            reports.append({"episode_id":eid,"transitions":len(obs),
+                "one_step_state_delta_rmse":float(np.sqrt(np.mean(err**2))),
+                "open_loop_state_rmse_by_horizon":multi})
+    if not all_err: raise ValueError(f"No episodes found in split {split_name}")
+    e=np.concatenate(all_err)
+    report={"dataset":str(sim_shard),"split":split_name,"episodes":reports,
+        "transitions":len(e),"one_step_state_delta_rmse":float(np.sqrt(np.mean(e**2))),
+        "one_step_state_delta_mae":float(np.mean(np.abs(e))),
+        "claim_boundary":"Held-out simulator benchmark for the state-only transfer baseline; not the action-conditioned planning result."}
+    Path(output).parent.mkdir(parents=True,exist_ok=True); Path(output).write_text(json.dumps(report,indent=2))
+    return report
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("prepare-sim"); a.add_argument("--shard",required=True); a.add_argument("--output",required=True)
     b=sub.add_parser("train-state"); b.add_argument("--shard",required=True); b.add_argument("--split",required=True); b.add_argument("--output",required=True); b.add_argument("--epochs",type=int,default=100); b.add_argument("--seed",type=int,default=2026)
     c=sub.add_parser("evaluate-real"); c.add_argument("--real-shard",required=True); c.add_argument("--checkpoint",required=True); c.add_argument("--output",default="outputs/phase11_real_transfer.json")
+    d=sub.add_parser("evaluate-sim"); d.add_argument("--sim-shard",required=True); d.add_argument("--split",required=True); d.add_argument("--split-name",choices=["test_id","test_ood"],required=True); d.add_argument("--checkpoint",required=True); d.add_argument("--output",required=True)
     x=p.parse_args()
     if x.command=="prepare-sim": result=prepare_sim_shard(x.shard,x.output)
     elif x.command=="train-state": result=train_state_model(x.shard,x.split,x.output,epochs=x.epochs,seed=x.seed)
+    elif x.command=="evaluate-sim": result=evaluate_sim(x.sim_shard,x.split,x.checkpoint,x.split_name,x.output)
     else: result=evaluate_real(x.real_shard,x.checkpoint,x.output)
     print(json.dumps(result,indent=2))
 
