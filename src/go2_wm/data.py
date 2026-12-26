@@ -17,7 +17,7 @@ REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
 OPTIONAL = (
     "ground_truth_obs", "next_ground_truth_obs",
     "high_level_commands", "low_level_actions", "policy_actions_raw",
-    "rgb", "depth", "frame_timestamps", "sim_timestamps", "next_sim_timestamps", "timestamps",
+    "rgb", "depth", "depth_valid", "frame_timestamps", "sim_timestamps", "next_sim_timestamps", "timestamps",
     "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_joint_acc",
     "ground_truth_joint_pos_target", "ground_truth_joint_vel_target",
     "ground_truth_joint_effort_target", "actuator_ctrl",
@@ -91,6 +91,7 @@ def validate_episode(record: Mapping[str, object]) -> int:
     stream_pairs = {
         "imu_accel": "imu_timestamps", "imu_gyro": "imu_timestamps",
         "rgb": "rgb_timestamps", "depth": "depth_timestamps",
+        "depth_valid": "depth_timestamps",
         "contact_state": "contact_timestamps", "contact_force": "contact_timestamps",
     }
     for stream, timestamp_key in stream_pairs.items():
@@ -123,6 +124,9 @@ def validate_episode(record: Mapping[str, object]) -> int:
             np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3
         ):
             raise ValueError(f"{key} must have shape [samples, 3]")
+    if "depth_valid" in record:
+        if "depth" not in record or np.asarray(record["depth_valid"]).shape != np.asarray(record["depth"]).shape:
+            raise ValueError("depth_valid must have the same shape as depth")
     if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record:
         if len(record["frame_timestamps"]) != len(record["rgb"]):
             raise ValueError("rgb and frame_timestamps must have equal frame counts")

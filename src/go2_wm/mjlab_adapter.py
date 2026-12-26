@@ -113,6 +113,12 @@ class PinnedGo2MjlabAdapter:
         expected_checkpoint_sha256: str | None = None,
         domain_randomization_overrides: dict[str, Any] | None = None,
         device: str | None = None,
+        camera_depth: bool = False,
+        camera_rgb: bool = False,
+        camera_width: int = 64,
+        camera_height: int = 64,
+        camera_interval: int = 5,
+        camera_fovy: float = 80.0,
     ) -> None:
         import torch
 
@@ -144,8 +150,21 @@ class PinnedGo2MjlabAdapter:
         self.domain_overrides = _validate_domain_overrides(
             dict(domain_randomization_overrides or {})
         )
+        if camera_width < 16 or camera_height < 16 or camera_interval < 1:
+            raise ValueError("Camera width/height must be >=16 and camera_interval >=1")
+        if not 30.0 <= float(camera_fovy) <= 120.0:
+            raise ValueError("camera_fovy must be between 30 and 120 degrees")
+        self.camera_depth = bool(camera_depth)
+        self.camera_rgb = bool(camera_rgb)
+        self.camera_width = int(camera_width)
+        self.camera_height = int(camera_height)
+        self.camera_interval = int(camera_interval)
+        self.camera_fovy = float(camera_fovy)
+        self.camera_enabled = self.camera_depth or self.camera_rgb
         self._closed = False
         self._steps = 0
+        self.camera_sensor = None
+        self.imu_sensors = {}
 
         # Startup randomization is sampled during environment construction.
         random.seed(self.seed)
@@ -171,6 +190,26 @@ class PinnedGo2MjlabAdapter:
         self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
         self._TensorDict = TensorDict
         cfg = load_env_cfg(self.task, play=True)
+        if self.camera_enabled:
+            from mjlab.sensor import CameraSensorCfg
+
+            data_types = tuple(
+                name for name, enabled in (("depth", self.camera_depth), ("rgb", self.camera_rgb))
+                if enabled
+            )
+            camera_cfg = CameraSensorCfg(
+                name="go2_front_camera",
+                parent_body="robot/base_link",
+                pos=(0.18, 0.0, 0.08),
+                # MuJoCo camera local -Z points forward along Go2 body +X;
+                # local +Y is world-up.
+                quat=(0.5, 0.5, -0.5, -0.5),
+                fovy=self.camera_fovy,
+                width=self.camera_width,
+                height=self.camera_height,
+                data_types=data_types,
+            )
+            cfg.scene.sensors = (cfg.scene.sensors or ()) + (camera_cfg,)
         if "foot_friction_ranges" in self.domain_overrides:
             cfg.events["foot_friction"].params["ranges"] = self.domain_overrides["foot_friction_ranges"]
         if "encoder_bias_range" in self.domain_overrides:
@@ -200,6 +239,16 @@ class PinnedGo2MjlabAdapter:
             self.command_term = self.env.command_manager.get_term("twist")
             self.robot = self.env.scene["robot"]
             self.contact_sensor = self.env.scene["feet_ground_contact"]
+            if self.camera_enabled:
+                self.camera_sensor = self.env.scene["go2_front_camera"]
+            for sensor_name, field_name in (
+                ("robot/imu_lin_acc", "imu_accel"),
+                ("robot/imu_ang_vel", "imu_gyro"),
+            ):
+                try:
+                    self.imu_sensors[field_name] = self.env.scene[sensor_name]
+                except (KeyError, AttributeError):
+                    self.imu_sensors[field_name] = None
             self.foot_site_ids = self._resolve_foot_sites()
             names = list(self.contact_sensor.primary_names)
             if len(names) != 4:
@@ -285,7 +334,33 @@ class PinnedGo2MjlabAdapter:
         ctrl_ids = self.robot.indexing.ctrl_ids
         if ctrl_ids is not None and len(ctrl_ids) > 0:
             result["actuator_ctrl"] = _env0(data.data.ctrl[:, ctrl_ids])
+        for field_name, sensor in self.imu_sensors.items():
+            if sensor is not None:
+                result[field_name] = _env0(sensor.data)
         return result
+
+    def _capture_camera(self) -> dict[str, np.ndarray | float]:
+        """Copy an asynchronous camera sample from the configured Mjlab sensor."""
+        if self.camera_sensor is None:
+            return {}
+        camera_data = self.camera_sensor.data
+        timestamp = float(_env0(self.env.sim.data.time))
+        sample: dict[str, np.ndarray | float] = {"camera_timestamp": timestamp}
+        if self.camera_depth:
+            depth = np.asarray(_env0(camera_data.depth), dtype=np.float32)
+            if depth.ndim == 3 and depth.shape[-1] == 1:
+                depth = depth[..., 0]
+            if depth.shape != (self.camera_height, self.camera_width):
+                raise RuntimeError(f"Unexpected depth frame shape: {depth.shape}")
+            valid = np.isfinite(depth) & (depth > 0.0)
+            sample["depth_frame"] = np.where(valid, depth, 0.0).astype(np.float32)
+            sample["depth_valid_frame"] = valid.astype(np.uint8)
+        if self.camera_rgb:
+            rgb = np.asarray(_env0(camera_data.rgb), dtype=np.uint8)
+            if rgb.shape != (self.camera_height, self.camera_width, 3):
+                raise RuntimeError(f"Unexpected RGB frame shape: {rgb.shape}")
+            sample["rgb_frame"] = rgb.copy()
+        return sample
 
     def reset(self, seed: int | None = None) -> dict[str, np.ndarray]:
         if self._closed:
@@ -297,7 +372,11 @@ class PinnedGo2MjlabAdapter:
         # Start with a neutral command so the initial gait-phase observation
         # cannot inherit a randomly sampled task command from reset.
         self._set_command(np.zeros(3, dtype=np.float32))
-        return {"obs": model_observation(self.obs)}
+        result = {"obs": model_observation(self.obs)}
+        if self.camera_enabled:
+            # Include an initial frame at the reset state for causal frame alignment.
+            result.update(self._capture_camera())
+        return result
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
         import torch
@@ -338,6 +417,10 @@ class PinnedGo2MjlabAdapter:
             "next_sim_timestamp": _env0(self.env.sim.data.time),
         }
         transition.update(current_snapshot)
+        if "sim_timestamp" in current_snapshot:
+            transition["imu_timestamp"] = float(current_snapshot["sim_timestamp"])
+        if self.camera_enabled and (self._steps % self.camera_interval == 0):
+            transition.update(self._capture_camera())
         for key, value in next_snapshot.items():
             if key != "sim_timestamp":
                 transition[f"next_{key}"] = value
@@ -391,10 +474,23 @@ class PinnedGo2MjlabAdapter:
             "contact_sensor_primary_names": self.contact_names,
             "domain_randomization_overrides": self.domain_overrides,
             "domain_randomization_realized": self._domain_randomization_snapshot(),
-            "camera_capture": False,
+            "camera_capture": self.camera_enabled,
+            "camera": {
+                "enabled": self.camera_enabled,
+                "depth": self.camera_depth,
+                "rgb": self.camera_rgb,
+                "width": self.camera_width if self.camera_enabled else None,
+                "height": self.camera_height if self.camera_enabled else None,
+                "fovy_degrees": self.camera_fovy if self.camera_enabled else None,
+                "sample_every_control_steps": self.camera_interval if self.camera_enabled else None,
+                "parent_body": "robot/base_link" if self.camera_enabled else None,
+                "invalid_depth_encoding": "depth=0 and depth_valid=0",
+            },
+            "imu_streams": sorted(self.imu_sensors),
             "notes": [
-                "The default Unitree Go2 flat task has no configured RGB/depth camera.",
-                "No RGB or depth arrays are fabricated or stored by this adapter.",
+                "The default Unitree Go2 flat task has no configured RGB/depth camera; optional project camera is added to the scene.",
+                "Depth/RGB frames are sampled asynchronously and retain simulation timestamps.",
+                "Invalid depth pixels are encoded as zero with a separate validity mask.",
                 "Startup randomization is sampled when each episode adapter is constructed.",
                 "Simulator ground truth is stored separately from the 44-D planner observation.",
             ],

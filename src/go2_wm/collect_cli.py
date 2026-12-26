@@ -48,10 +48,23 @@ def main() -> None:
     parser.add_argument("--command-interval", type=int, default=50)
     parser.add_argument("--checkpoint-sha256", default=None)
     parser.add_argument("--device", default=None)
+    parser.add_argument("--camera-depth", action="store_true",
+                        help="Capture 64x64 depth frames with asynchronous timestamps.")
+    parser.add_argument("--camera-rgb", action="store_true",
+                        help="Capture 64x64 RGB frames; can be combined with --camera-depth.")
+    parser.add_argument("--camera-size", type=int, default=64,
+                        help="Square camera resolution (default: 64).")
+    parser.add_argument("--camera-interval", type=int, default=5,
+                        help="Capture one camera frame every N control steps (default: 5).")
+    parser.add_argument("--camera-fovy", type=float, default=80.0)
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args()
     if args.episodes < 1 or args.steps < 1 or args.command_interval < 1:
         parser.error("--episodes, --steps and --command-interval must be positive")
+    if args.camera_size < 16 or args.camera_interval < 1:
+        parser.error("--camera-size must be >=16 and --camera-interval must be >=1")
+    if args.camera_fovy < 30 or args.camera_fovy > 120:
+        parser.error("--camera-fovy must be between 30 and 120 degrees")
     checkpoint = args.checkpoint.expanduser().resolve()
     if not checkpoint.is_file():
         parser.error(f"checkpoint does not exist: {checkpoint}")
@@ -69,13 +82,19 @@ def main() -> None:
         return PinnedGo2MjlabAdapter(checkpoint=checkpoint, seed=int(spec["seed"]), task=args.task,
             simulator_root=simulator_root, expected_simulator_commit=PINNED_UNITREE_COMMIT,
             expected_checkpoint_sha256=args.checkpoint_sha256,
-            domain_randomization_overrides=overrides, device=args.device)
+            domain_randomization_overrides=overrides, device=args.device,
+            camera_depth=args.camera_depth, camera_rgb=args.camera_rgb,
+            camera_width=args.camera_size, camera_height=args.camera_size,
+            camera_interval=args.camera_interval, camera_fovy=args.camera_fovy)
     def schedule_factory(spec):
         return command_schedule_factory(spec, args.command_interval)
     result = collect_batch(adapter_factory, specs, args.output, schedule_factory,
         max_steps=args.steps, manifest_path=args.manifest, resume=not args.no_resume)
     result.update({"profile": args.profile, "episodes_requested": args.episodes, "steps_requested": args.steps,
-        "simulator_git_commit_required": PINNED_UNITREE_COMMIT, "output": str(args.output)})
+        "simulator_git_commit_required": PINNED_UNITREE_COMMIT, "output": str(args.output),
+        "camera": {"depth": args.camera_depth, "rgb": args.camera_rgb,
+                   "size": args.camera_size, "interval": args.camera_interval,
+                   "fovy_degrees": args.camera_fovy}})
     print(json.dumps(result, indent=2))
 
 if __name__ == "__main__":

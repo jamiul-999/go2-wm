@@ -47,12 +47,23 @@ _OPTIONAL_TRANSITIONS = {
     "next_ground_truth_base_velocity_w": "next_ground_truth_base_velocity_w",
     "foot_found": "foot_found",
     "foot_force": "foot_force",
+    "foot_current_air_time": "foot_current_air_time",
+    "foot_last_air_time": "foot_last_air_time",
+    "foot_current_contact_time": "foot_current_contact_time",
+    "foot_last_contact_time": "foot_last_contact_time",
     "foot_site_pose_w": "foot_site_pose_w",
     "foot_site_velocity_w": "foot_site_velocity_w",
     "next_foot_found": "next_foot_found",
     "next_foot_force": "next_foot_force",
+    "next_foot_current_air_time": "next_foot_current_air_time",
+    "next_foot_last_air_time": "next_foot_last_air_time",
+    "next_foot_current_contact_time": "next_foot_current_contact_time",
+    "next_foot_last_contact_time": "next_foot_last_contact_time",
     "next_foot_site_pose_w": "next_foot_site_pose_w",
     "next_foot_site_velocity_w": "next_foot_site_velocity_w",
+    "imu_accel": "imu_accel",
+    "imu_gyro": "imu_gyro",
+    "imu_timestamps": "imu_timestamp",
 }
 
 
@@ -72,6 +83,20 @@ def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
             *_OPTIONAL_TRANSITIONS.keys(),
         )
     }
+    # Camera frames are asynchronous streams; they do not have one image per action.
+    camera_streams = {
+        "rgb": ([], []),
+        "depth": ([], []),
+        "depth_valid": ([], []),
+    }
+    for stream_name, (sample_key, time_key) in {
+        "rgb": ("rgb_frame", "rgb_timestamps"),
+        "depth": ("depth_frame", "depth_timestamps"),
+        "depth_valid": ("depth_valid_frame", "depth_timestamps"),
+    }.items():
+        if sample_key in reset_result:
+            camera_streams[stream_name][0].append(np.asarray(reset_result[sample_key]).copy())
+            camera_streams[stream_name][1].append(float(reset_result["camera_timestamp"]))
     for step_index in range(max_steps):
         command = np.asarray(command_schedule(step_index), dtype=np.float32)
         if command.ndim != 1 or not np.isfinite(command).all():
@@ -95,6 +120,14 @@ def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
         for dataset_key, transition_key in _OPTIONAL_TRANSITIONS.items():
             if transition_key in transition:
                 records[dataset_key].append(np.asarray(transition[transition_key]).copy())
+        for stream_name, (sample_key, time_key) in {
+            "rgb": ("rgb_frame", "rgb_timestamps"),
+            "depth": ("depth_frame", "depth_timestamps"),
+            "depth_valid": ("depth_valid_frame", "depth_timestamps"),
+        }.items():
+            if sample_key in transition:
+                camera_streams[stream_name][0].append(np.asarray(transition[sample_key]).copy())
+                camera_streams[stream_name][1].append(float(transition["camera_timestamp"]))
         if len(records["high_level_commands"]) < step_index + 1:
             records["high_level_commands"].append(
                 np.asarray(transition.get("high_level_command", command)).copy()
@@ -112,6 +145,13 @@ def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
                 f"Optional transition field {key!r} has {len(records[key])} rows; expected {n}"
             )
     records = {key: np.asarray(value) for key, value in records.items()}
+    for stream_name, (samples, timestamps) in camera_streams.items():
+        if samples:
+            records[stream_name] = np.stack(samples, axis=0)
+            # The depth validity mask shares the depth clock; only one canonical
+            # timestamp array is stored for the paired depth/depth_valid streams.
+            if stream_name != "depth_valid":
+                records[f"{stream_name}_timestamps"] = np.asarray(timestamps, dtype=np.float64)
     validate_episode(records)
     metadata = dict(adapter.metadata())
     metadata.update({"episode_id": str(episode_id), "seed": seed, "steps": n})
