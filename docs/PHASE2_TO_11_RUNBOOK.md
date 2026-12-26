@@ -230,20 +230,27 @@ python scripts/phase10_intervention.py \
 
 This compares baseline model-MPC selection against a validation-tuned uncertainty-triggered fallback and a decision-risk-triggered fallback on the finite candidate sets. Report mean cost, finite-set regret, high-regret rate, p95 regret and intervention rate on validation, test_id and test_ood. This is an **offline per-decision** evaluation; it is not sequential closed-loop MPC, robot deployment or a physical safety claim.
 
-## Phase 11 — conditional physical-data transfer evaluation
+## Phase 11 — real Go2 dataset validation
 
-The importer accepts only already synchronized physical trajectories that have the frozen 44-D observation convention, 3-D body-frame twist commands, documented units and increasing timestamps. It does not infer frames, calibration, units or synchronization from ROS bags:
+The detailed dataset-specific protocol, schema, extraction, QC gates and claim boundaries are in [PHASE11_REAL_DATA_VALIDATION.md](PHASE11_REAL_DATA_VALIDATION.md). The primary candidate is the physical QuadSLAM Go2 dataset. It is not assumed to provide a verified high-level command stream, so its first evaluation is a matched 30-D state-only transfer diagnostic, not action-conditioned MPC validation.
+
+After downloading one ROS1 bag and sourcing the dataset's message package:
 
 ```bash
-python scripts/phase11_import_real.py --npz data/real_go2_episode.npz \
-  --episode-id physical_0001 --output outputs/real_go2.h5 \
-  --metadata data/real_go2_metadata.json
-python -m go2_wm.sim2real --real-shard outputs/real_go2.h5 \
-  --checkpoint checkpoints/dynamics_ensemble.pt --model ensemble \
-  --output outputs/phase11_real_transfer.json
+python scripts/phase11_extract_quadslam_ros1.py --bag /data/QuadSLAM/Road00.bag \
+  --output outputs/phase11/raw/road00_50hz.npz --topic /low_state --target-hz 50
+python scripts/phase11_import_real.py --npz outputs/phase11/raw/road00_50hz.npz \
+  --episode-id quadslam_road00 --output outputs/phase11/quadslam_real.h5
+python -m go2_wm.phase11 prepare-sim --shard outputs/go2_episodes.h5 \
+  --output outputs/phase11/sim_shared_30d.h5
+python -m go2_wm.phase11 train-state --shard outputs/phase11/sim_shared_30d.h5 \
+  --split outputs/splits.json --output checkpoints/phase11_state_only_30d.pt
+python -m go2_wm.phase11 evaluate-real --real-shard outputs/phase11/quadslam_real.h5 \
+  --checkpoint checkpoints/phase11_state_only_30d.pt \
+  --output outputs/phase11/quadslam_transfer.json
 ```
 
-Without physical Go2 data or hardware, mark Phase 11 **not conducted**. If physical trajectories become available, the current evaluator supports observed-trajectory open-loop prediction transfer only. It does not estimate real-world counterfactual regret, evaluate closed-loop safety or validate hardware deployment.
+The public real-data path has no command input. Do not feed measured velocity as if it were a command. A true action-conditioned physical evaluation remains conditional on a documented, synchronized 3-D command stream.
 
 ## Completion checklist and claim boundaries
 
@@ -256,6 +263,6 @@ Without physical Go2 data or hardware, mark Phase 11 **not conducted**. If physi
 - [ ] Phase 8 simulator replay passes its source-state gate; oracle labels and coverage audited.
 - [ ] Phase 9 risk classifier evaluated without leakage.
 - [ ] Phase 10 offline intervention analysis completed.
-- [ ] Phase 11 conducted only when suitable physical Go2 trajectories or robot access exist.
+- [ ] Phase 11 real-data adapter and QC gates run on a suitable physical Go2 sequence; report only observed-trajectory state-only transfer unless verified commands are available.
 
 Never describe a phase as experimentally completed merely because its script exists or its unit tests pass. Keep raw artifacts, manifests, exact commits, split manifests, configs, checkpoints and metric JSON files together for reproducibility.
