@@ -3,10 +3,36 @@ from __future__ import annotations
 
 import numpy as np
 
-from .planning import score_candidates
-
 DEFAULT_ACTION_LOW = np.asarray([-0.5, -0.5, -0.5], dtype=np.float32)
 DEFAULT_ACTION_HIGH = np.asarray([1.0, 0.5, 0.5], dtype=np.float32)
+
+
+def _score_population(predictor, obs, candidates):
+    """Vectorized open-loop population scoring; one batched model call per horizon step."""
+    count, horizon, action_dim = candidates.shape
+    obs_dim = int(predictor.obs_dim)
+    states = np.broadcast_to(np.asarray(obs, dtype=np.float32), (count, obs_dim)).copy()
+    total_return = np.zeros(count, dtype=np.float64)
+    total_uncertainty = np.zeros(count, dtype=np.float64)
+    for step in range(horizon):
+        delta, reward, uncertainty = predictor.predict(states, candidates[:, step, :])
+        delta = np.asarray(delta, dtype=np.float32).reshape(count, obs_dim)
+        reward = np.asarray(reward, dtype=np.float64).reshape(count)
+        uncertainty = np.asarray(uncertainty, dtype=np.float64).reshape(count)
+        if not np.isfinite(delta).all() or not np.isfinite(reward).all() or not np.isfinite(uncertainty).all():
+            raise ValueError("predictor returned non-finite CEM population predictions")
+        states += delta
+        total_return += reward
+        total_uncertainty += uncertainty
+    scores = -total_return
+    order = np.argsort(scores)
+    margin = float(scores[order[1]] - scores[order[0]])
+    info = [
+        {"predicted_return": float(total_return[i]),
+         "uncertainty_proxy": float(total_uncertainty[i] / horizon)}
+        for i in range(count)
+    ]
+    return order, scores, info, margin
 
 
 def cem_optimize(predictor, obs, horizon=12, population_size=256, elite_count=32,
@@ -44,7 +70,7 @@ def cem_optimize(predictor, obs, horizon=12, population_size=256, elite_count=32
         noise = rng.standard_normal((population_size, horizon, action_dim)).astype(np.float32)
         candidates = np.clip(mean[None, ...] + std[None, ...] * noise, low, high)
         candidates[0] = np.clip(mean, low, high)
-        order, scores, info, margin = score_candidates(predictor, obs, candidates)
+        order, scores, info, margin = _score_population(predictor, obs, candidates)
         elite_idx = order[:elite_count]
         elites = candidates[elite_idx]
         mean = elites.mean(axis=0)

@@ -8,8 +8,12 @@ class QuadraticPredictor:
     obs_dim = 2
     action_dim = 2
 
+    def __init__(self):
+        self.batch_sizes = []
+
     def predict(self, obs, action):
         action = np.asarray(action, dtype=np.float32)
+        self.batch_sizes.append(len(action) if action.ndim > 1 else 1)
         if action.ndim == 1:
             action = action[None, :]
         reward = -np.sum((action - np.asarray([0.2, -0.1])) ** 2, axis=1)
@@ -27,6 +31,7 @@ def test_cem_is_reproducible_bounded_and_improves_cost():
     assert np.all(first["action_sequence"] >= -1.) and np.all(first["action_sequence"] <= 1.)
     assert first["predicted_cost"] < 0.2
     assert len(first["trace"]) == 4
+    assert predictor.batch_sizes == [64] * (4 * 4 * 2)
 
 
 def test_cem_rejects_invalid_configuration():

@@ -5,7 +5,7 @@
 ## Control loop
 
 1. Sample bounded high-level command sequences from a Gaussian population.
-2. Roll candidates through the selected learned dynamics model and score cumulative predicted reward (negative reward is the minimized cost).
+2. Roll the candidate population through the learned dynamics model in batches (one batched forward pass per horizon step) and score cumulative predicted reward (negative reward is the minimized cost).
 3. Select elites and update the sequence mean and standard deviation.
 4. Repeat for the configured CEM iterations.
 5. Execute only the first high-level command through the adapter.
