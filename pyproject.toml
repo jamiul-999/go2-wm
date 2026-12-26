@@ -39,6 +39,8 @@ go2wm-matched-evaluation = "go2_wm.matched_evaluation:main"
 go2wm-run-mpc = "go2_wm.mpc_runner:main"
 go2wm-profile-dataset = "go2_wm.profiling:main"
 go2wm-merge-jsonl = "go2_wm.merge_jsonl:main"
+go2wm-train-visual-jepa = "go2_wm.visual_jepa:train_main"
+go2wm-eval-visual-jepa = "go2_wm.visual_jepa:evaluate_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
