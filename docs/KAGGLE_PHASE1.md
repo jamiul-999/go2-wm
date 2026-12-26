@@ -9,10 +9,10 @@ This is the operator guide for `notebooks/01_go2_phase1_kaggle.ipynb`.
 3. Installs the official pinned dependencies.
 4. Confirms that `Unitree-GO2-Flat` is registered.
 5. Trains a Go2 flat-ground velocity-tracking PPO policy (the upstream repository does not provide a verified pretrained checkpoint in this workflow).
-6. Loads the trained checkpoint and records a short rollout with observations, actions, rewards and terminal flags.
-7. Attempts offscreen RGB video rendering and packages the artifacts.
+6. Loads the trained checkpoint and records a short rollout with observations, low-level actions, high-level commands, raw simulator state, foot contacts and applied joint targets.
+7. Attempts offscreen RGB video rendering for visual inspection and packages the artifacts.
 
-This is Phase 1 only. It does not characterize simulator parameters, generate the research dataset, or train a world model.
+This is still a Phase 1 validation rollout, not the final research dataset. The updated recorder captures simulator ground truth and realized startup randomization for inspection, but it records one episode per invocation. Dataset-scale collection, OOD design, episode-level splitting and world-model training remain later phases. See [the rollout schema](ROLLOUT_SCHEMA.md).
 
 ## Kaggle setup
 
@@ -55,6 +55,8 @@ The notebook creates:
     go2_rollout.npz
     rollout_manifest.json
     go2_rollout.mp4   # only if EGL/offscreen rendering works
+
+See docs/ROLLOUT_SCHEMA.md for every NPZ array, ordering and transition semantics.
 ```
 
 Download the ZIP from the Kaggle notebook **Output** panel after the run completes. Also use **Save Version → Save & Run All** to preserve the executed notebook and its outputs.
