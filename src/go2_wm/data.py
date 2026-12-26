@@ -39,7 +39,7 @@ OPTIONAL = (
 _TRANSITION_ALIGNED = tuple(
     key for key in OPTIONAL
     if key not in {
-        "rgb", "depth", "frame_timestamps", "imu_accel", "imu_gyro",
+        "rgb", "depth", "depth_valid", "frame_timestamps", "imu_accel", "imu_gyro",
         "imu_timestamps", "rgb_timestamps", "depth_timestamps",
         "contact_state", "contact_force", "contact_timestamps",
     }
@@ -124,9 +124,20 @@ def validate_episode(record: Mapping[str, object]) -> int:
             np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3
         ):
             raise ValueError(f"{key} must have shape [samples, 3]")
+    if "rgb" in record:
+        rgb = np.asarray(record["rgb"])
+        if rgb.ndim != 4 or rgb.shape[-1] != 3 or rgb.dtype != np.uint8:
+            raise ValueError("rgb must be uint8 with shape [frames, height, width, 3]")
+    if "depth" in record:
+        depth = np.asarray(record["depth"])
+        if depth.ndim not in (3, 4) or (depth.ndim == 4 and depth.shape[-1] != 1):
+            raise ValueError("depth must have shape [frames, height, width] or [frames, height, width, 1]")
     if "depth_valid" in record:
         if "depth" not in record or np.asarray(record["depth_valid"]).shape != np.asarray(record["depth"]).shape:
             raise ValueError("depth_valid must have the same shape as depth")
+        valid = np.asarray(record["depth_valid"])
+        if not np.isin(valid, (0, 1, False, True)).all():
+            raise ValueError("depth_valid must contain only binary validity values")
     if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record:
         if len(record["frame_timestamps"]) != len(record["rgb"]):
             raise ValueError("rgb and frame_timestamps must have equal frame counts")
