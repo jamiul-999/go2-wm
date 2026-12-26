@@ -83,23 +83,35 @@ def _one_replay(context,prefix,target,scale,candidates):
         for i,cmd in enumerate(np.asarray(prefix,dtype=np.float32).reshape(-1,3)):
             obs,_,done,trunc=_step(env,policy,term,rl_cfg,obs,cmd,False)
             if done or trunc:raise RuntimeError(f"Source replay terminated at prefix step {i}")
-        current=_model_state(obs)
+        target_arr=np.asarray(target,np.float32)
         denom=np.maximum(np.asarray(scale,np.float32),1e-6)
-        err=float(np.sqrt(np.mean(((current-np.asarray(target,np.float32))/denom)**2)))
+        current=_model_state(obs)
+        source_error=float(np.sqrt(np.mean(((current-target_arr)/denom)**2)))
+        replay_errors=[]
         costs=[]
-        for sequence in np.asarray(candidates,dtype=np.float32):
-            # Reset and replay the same prefix for each counterfactual candidate.
+        for candidate_index,sequence in enumerate(np.asarray(candidates,dtype=np.float32)):
+            # Every candidate must start from the same reconstructed source state.
             obs,_=env.reset(seed=int(context["seed"]))
-            for cmd in np.asarray(prefix,dtype=np.float32).reshape(-1,3):
+            for prefix_index,cmd in enumerate(np.asarray(prefix,dtype=np.float32).reshape(-1,3)):
                 obs,_,done,trunc=_step(env,policy,term,rl_cfg,obs,cmd,False)
-                if done or trunc:raise RuntimeError("Prefix terminated during candidate replay")
+                if done or trunc:
+                    raise RuntimeError(
+                        f"Prefix terminated during candidate {candidate_index} replay at step {prefix_index}"
+                    )
+            replayed_state=_model_state(obs)
+            replay_error=float(np.sqrt(np.mean(((replayed_state-target_arr)/denom)**2)))
+            replay_errors.append(replay_error)
             total=0.0
             for cmd in sequence:
                 obs,reward,done,trunc=_step(env,policy,term,rl_cfg,obs,cmd,True)
                 total-=reward
                 if done or trunc:break
             costs.append(total)
-        return {"simulator_costs":costs,"initial_state_error":err,
+        all_errors=[source_error,*replay_errors]
+        return {"simulator_costs":costs,
+                "initial_state_error":float(max(all_errors)),
+                "source_replay_state_error":source_error,
+                "candidate_replay_state_errors":replay_errors,
                 "cost_definition":"negative cumulative simulator reward over the fixed candidate horizon; includes terminal reward"}
     finally:env.close()
 
