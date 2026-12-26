@@ -60,3 +60,16 @@ def test_hdf5_episode_roundtrip(tmp_path):
     report = validate_shard(path)
     assert report["errors"] == []
     assert report["transitions"] == 5
+
+def test_ood_episodes_are_held_out():
+    ids = [f"ep{i}" for i in range(30)]
+    ood = ["ep28", "ep29"]
+    manifest = make_split(ids, seed=7, ood_episode_ids=ood)
+    assert manifest["splits"]["test_ood"] == sorted(ood)
+    assert not (set(ood) & set(manifest["splits"]["train"]))
+    assert validate_manifest(manifest)
+
+
+def test_split_rejects_unknown_ood_ids():
+    with pytest.raises(ValueError):
+        make_split(["a", "b", "c"], ood_episode_ids=["not-present"])
