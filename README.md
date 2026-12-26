@@ -30,7 +30,7 @@ The main platform is the **Unitree Go2 quadruped** in the official [unitree_rl_m
 Install this project package:
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev,model]"
 ```
 
 The scripts intentionally do **not** invent a Unitree mjlab Python API. The simulator adapter is an explicit integration boundary because upstream APIs can change. See the integration guide before connecting it.
