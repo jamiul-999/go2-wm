@@ -33,11 +33,23 @@ class FusionEncoder(nn.Module):
 
 
 class ActionPredictor(nn.Module):
-    def __init__(self,latent=128,action_dim=3):
+    """Action-conditioned latent dynamics with controllable MC-dropout inference."""
+    def __init__(self,latent=128,action_dim=3,dropout_prob=0.1):
         super().__init__()
-        self.net=nn.Sequential(nn.Linear(latent+action_dim,256),nn.SiLU(),
-                               nn.Linear(256,256),nn.SiLU(),nn.Linear(256,latent+1))
-    def forward(self,z,a): return self.net(torch.cat((z,a),-1))
+        if not 0.0 <= dropout_prob < 0.5:
+            raise ValueError("dropout_prob must be in [0, 0.5)")
+        self.dropout_prob=float(dropout_prob)
+        self.fc1=nn.Linear(latent+action_dim,256)
+        self.fc2=nn.Linear(256,256)
+        self.fc3=nn.Linear(256,latent+1)
+
+    def forward(self,z,a,mc_dropout=None):
+        stochastic=self.training if mc_dropout is None else bool(mc_dropout)
+        value=torch.nn.functional.silu(self.fc1(torch.cat((z,a),-1)))
+        value=torch.nn.functional.dropout(value,p=self.dropout_prob,training=stochastic)
+        value=torch.nn.functional.silu(self.fc2(value))
+        value=torch.nn.functional.dropout(value,p=self.dropout_prob,training=stochastic)
+        return self.fc3(value)
 
 
 class StateDecoder(nn.Module):
@@ -206,6 +218,8 @@ def train(shard,split_file,output,epochs=80,batch_size=128,latent=128,
             "split_manifest":split,"train_episode_ids":[x[0] for x in tr.records],
             "validation_episode_ids":[x[0] for x in va.records],"seed":seed,"ema":ema,
             "best_validation_loss":best,
+            "mc_dropout_samples":5,"mc_dropout_probability":0.1,
+            "uncertainty_method":"MC-dropout standard deviation of normalized predicted state delta plus reward standard deviation",
             "camera_alignment":"latest depth frame with timestamp <= planner observation timestamp"}
         out.parent.mkdir(parents=True,exist_ok=True); torch.save(payload,out)
         return {"checkpoint":str(out),"best_validation_loss":best,"epochs_run":epoch+1,
@@ -223,7 +237,7 @@ def evaluate(shard,checkpoint,split_name="test_id",device=None,batch_size=128):
     try:
         modules={"depth_encoder":DepthEncoder(p["latent_dim"]).to(device),
             "fusion":FusionEncoder(44,p["latent_dim"]).to(device),
-            "predictor":ActionPredictor(p["latent_dim"],3).to(device),
+            "predictor":ActionPredictor(p["latent_dim"],3,p.get("mc_dropout_probability",0.1)).to(device),
             "decoder":StateDecoder(p["latent_dim"],44).to(device)}
         for k,m in modules.items(): m.load_state_dict(p[k]); m.eval()
         errors=[]; reward_errors=[]; latent_errors=[]; cursor=0

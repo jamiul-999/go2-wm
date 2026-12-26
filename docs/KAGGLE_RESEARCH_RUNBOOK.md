@@ -347,3 +347,41 @@ python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
 Terrain and push profiles are independent from mass/actuator/sensor OOD
 profiles. Keep their episode IDs and splits separate; do not mix conditions
 when claiming which shift causes a reliability change.
+
+
+## Depth-conditioned JEPA model
+
+The depth JEPA is a separate model type (`visual_jepa`), not a replacement for
+the existing numeric JEPA. It uses the latest depth frame with timestamp no
+later than the planner observation, fuses that image embedding with the 44-D
+planner state, and learns action-conditioned next-latent, state-delta and reward
+predictions with an EMA target encoder. During CEM rollouts, only the initial
+depth-derived latent is provided; all later latent states are predicted by the
+world model.
+
+Train/evaluate after the depth stream is validated:
+
+```bash
+go2wm-train-visual-jepa --shard "$SHARD" --split "$SPLIT" \
+  --output "$WM/checkpoints/visual_jepa_v1.pt" \
+  --epochs 80 --batch-size 128 --latent 128 --seed 2026
+
+go2wm-eval-visual-jepa --shard "$SHARD" \
+  --checkpoint "$WM/checkpoints/visual_jepa_v1.pt" \
+  --split-name test_id \
+  --output "$WM/outputs/research/visual_jepa_test_id_v1.json"
+
+python "$WM/scripts/phase7_compare_models.py" \
+  --shard "$SHARD" --split "$SPLIT" \
+  --mlp "$WM/checkpoints/deterministic_mlp.pt" \
+  --ensemble "$WM/checkpoints/ensemble.pt" \
+  --jepa "$WM/checkpoints/numeric_jepa.pt" \
+  --visual-jepa "$WM/checkpoints/visual_jepa_v1.pt" \
+  --output "$WM/outputs/research/matched_with_visual_jepa_v1.json"
+```
+
+The visual JEPA action predictor uses MC dropout during planning to estimate
+predictive spread. This is an uncertainty proxy, not a calibrated guarantee;
+report calibration and compare risk-aware against non-risk-aware MPC before
+making reliability claims. A visual-JEPA model must be used with
+`--model visual_jepa` and camera-enabled closed-loop MPC.

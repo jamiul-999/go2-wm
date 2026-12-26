@@ -83,13 +83,28 @@ class WorldModelPredictor:
             p=self.p; latent=int(p["latent_dim"])
             self.depth_encoder=DepthEncoder(latent).to(self.device)
             self.fusion=FusionEncoder(p["obs_dim"],latent).to(self.device)
-            self.predictor=ActionPredictor(latent,p["action_dim"]).to(self.device)
+            self.predictor=ActionPredictor(
+                latent,p["action_dim"],p.get("mc_dropout_probability",0.1)
+            ).to(self.device)
             self.decoder=StateDecoder(latent,p["obs_dim"]).to(self.device)
             for key,module in (("depth_encoder",self.depth_encoder),("fusion",self.fusion),
                                ("predictor",self.predictor),("decoder",self.decoder)):
                 module.load_state_dict(p[key]); module.eval()
         else: raise ValueError("kind must be mlp, ensemble, jepa or visual_jepa")
         self.obs_dim=int(self.p["obs_dim"]); self.action_dim=int(self.p["action_dim"])
+    def encode_depth_batch(self,depth,valid=None):
+        if self.kind!="visual_jepa": raise RuntimeError("encode_depth_batch requires visual_jepa")
+        d=np.asarray(depth,dtype=np.float32)
+        if d.ndim==4 and d.shape[-1]==1: d=d[...,0]
+        if d.ndim!=3: raise ValueError("depth batch must be [B,H,W]")
+        v=((d>0)&np.isfinite(d)).astype(np.float32) if valid is None else np.asarray(valid,dtype=np.float32)
+        if v.ndim==4 and v.shape[-1]==1: v=v[...,0]
+        if v.shape!=d.shape: raise ValueError("depth validity mask batch must match depth batch")
+        with torch.no_grad():
+            dt=torch.as_tensor(d,dtype=torch.float32,device=self.device)
+            vt=torch.as_tensor(v,dtype=torch.float32,device=self.device)
+            return self.depth_encoder(dt,vt).cpu().numpy()
+
     def encode_depth(self,depth,valid=None):
         if self.kind!="visual_jepa": raise RuntimeError("encode_depth requires visual_jepa")
         d=np.asarray(depth,dtype=np.float32)
@@ -111,14 +126,35 @@ class WorldModelPredictor:
         if o.shape!=(len(a),self.obs_dim) or a.shape[1]!=self.action_dim or h.shape[0]!=len(o):
             raise ValueError("visual JEPA batched inputs have incompatible shapes")
         p=self.p
+        if h.shape!=(len(o),int(p["latent_dim"])):
+            raise ValueError("visual JEPA hidden-state shape is invalid")
+        samples=int(p.get("mc_dropout_samples",5))
+        if samples<2:
+            raise ValueError("visual JEPA MC-dropout requires at least two samples")
         with torch.no_grad():
             ot=torch.as_tensor((o-p["obs_mean"])/p["obs_std"],dtype=torch.float32,device=self.device)
             at=torch.as_tensor((a-p["action_mean"])/p["action_std"],dtype=torch.float32,device=self.device)
             ht=torch.as_tensor(h,dtype=torch.float32,device=self.device)
-            z=self.fusion(ot,ht); out=self.predictor(z,at); zn=out[:,:-1]
-            delta=self.decoder(z,zn).cpu().numpy()*p["obs_std"]
-            reward=out[:,-1].cpu().numpy()
-        return delta,reward,np.zeros(len(o),dtype=np.float32),zn.cpu().numpy()
+            z=self.fusion(ot,ht)
+            delta_samples=[]; reward_samples=[]; latent_samples=[]
+            obs_scale=torch.as_tensor(p["obs_std"],dtype=torch.float32,device=self.device)
+            for _ in range(samples):
+                out=self.predictor(z,at,mc_dropout=True)
+                zn=out[:,:-1]
+                delta_samples.append(self.decoder(z,zn)*obs_scale)
+                reward_samples.append(out[:,-1])
+                latent_samples.append(zn)
+            delta_stack=torch.stack(delta_samples,dim=0)
+            reward_stack=torch.stack(reward_samples,dim=0)
+            latent_stack=torch.stack(latent_samples,dim=0)
+            delta=delta_stack.mean(0).cpu().numpy()
+            reward=reward_stack.mean(0).cpu().numpy()
+            # MC-dropout epistemic proxy: normalized physical-state spread
+            # plus reward spread. Calibration must be reported separately.
+            norm_spread=(delta_stack/obs_scale).std(0,unbiased=False).mean(1)
+            uncertainty=(norm_spread+reward_stack.std(0,unbiased=False)).cpu().numpy()
+            next_hidden=latent_stack.mean(0).cpu().numpy()
+        return delta,reward,uncertainty,next_hidden
     def predict(self,obs,action):
         if self.kind=="visual_jepa":
             raise RuntimeError("visual_jepa requires image-derived hidden state; use predict_with_hidden")
@@ -295,7 +331,7 @@ def generate_decisions(
                 # outcomes are passed to candidate generation or scoring.
                 model_payload = predictor.p
                 obs_scale = (
-                    model_payload["obs_std"] if kind == "jepa"
+                    model_payload["obs_std"] if kind in ("jepa","visual_jepa")
                     else model_payload["x_std"][:predictor.obs_dim]
                 )
                 decision = {

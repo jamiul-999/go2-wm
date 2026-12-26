@@ -19,3 +19,18 @@ def test_visual_frame_alignment_requires_a_reset_frame():
 def test_depth_image_shapes():
     assert _image(np.zeros((3,64,64,1))).shape==(3,64,64)
     with pytest.raises(ValueError): _image(np.zeros((64,64)))
+
+
+
+def test_mc_dropout_action_predictor_has_nonzero_reproducible_predictive_spread():
+    import torch
+    from go2_wm.visual_jepa import ActionPredictor
+    model = ActionPredictor(latent=16, action_dim=3, dropout_prob=0.2).eval()
+    z = torch.ones(8, 16)
+    action = torch.zeros(8, 3)
+    torch.manual_seed(11)
+    a = torch.stack([model(z, action, mc_dropout=True) for _ in range(5)])
+    torch.manual_seed(11)
+    b = torch.stack([model(z, action, mc_dropout=True) for _ in range(5)])
+    assert torch.equal(a, b)
+    assert float(a.std(0, unbiased=False).mean()) > 0.0

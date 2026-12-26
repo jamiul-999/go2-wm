@@ -229,6 +229,13 @@ def run_closed_loop_risk_aware_cem(
         raise ValueError("uncertainty_penalty must be positive and finite")
     payload = (json.loads(Path(risk_model).read_text(encoding="utf-8"))
                if isinstance(risk_model, (str, Path)) else dict(risk_model))
+    expected_source_model = payload.get("source_model_type")
+    actual_source_model = getattr(predictor,"kind",None)
+    if expected_source_model is not None and actual_source_model != expected_source_model:
+        raise ValueError(
+            f"Risk model was trained for {expected_source_model!r}, "
+            f"but planner uses {actual_source_model!r}"
+        )
     threshold = float(payload["probability_threshold"] if risk_threshold is None else risk_threshold)
     if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
         raise ValueError("risk_threshold must be in [0,1]")
