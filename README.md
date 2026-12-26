@@ -9,7 +9,7 @@ The main platform is the **Unitree Go2 quadruped** in the official [unitree_rl_m
 ## Research design and phases
 
 The repository now includes runnable code and a command-by-command [Phases 2–11 runbook](docs/PHASE2_TO_11_RUNBOOK.md). Code readiness is separate from experimental completion: simulation data collection, world-model training, counterfactual oracle evaluation and all reported results still need to be run and inspected.
-Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret definition, anti-leakage rules and metrics. Read [the revised phase plan](docs/PHASES_1_TO_5.md) for implementation steps and exit criteria.
+Read [the Phase 11 real-data validation protocol](docs/PHASE11_REAL_DATA_VALIDATION.md) for QuadSLAM acquisition, extraction, the shared 30-D feature schema and evaluation limits. Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret definition, anti-leakage rules and metrics. Read [the revised phase plan](docs/PHASES_1_TO_5.md) for implementation steps and exit criteria.
 
 | Phase | Purpose |
 |---|---|
@@ -23,7 +23,7 @@ Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret defin
 | 8 | MPC candidate-set evaluation and counterfactual regret labels |
 | 9 | Pre-decision risk recognition and calibration |
 | 10 | Risk-triggered planner intervention and ablations |
-| 11 | Conditional sim-to-real evaluation |
+| 11 | Real Go2 dataset validation and conditional sim-to-real transfer |
 
 **Status caution:** software pipeline and synthetic software tests do not establish Go2 simulation validity or scientific results. The running Kaggle Phase 1 job must finish and its artifacts must be inspected. Phases 2–10 remain experiment/data dependent; Phase 11 is conditional on physical Go2 data or hardware and must be marked not conducted without it.
 
