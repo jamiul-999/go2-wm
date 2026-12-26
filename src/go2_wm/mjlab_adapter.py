@@ -372,11 +372,9 @@ class PinnedGo2MjlabAdapter:
         # Start with a neutral command so the initial gait-phase observation
         # cannot inherit a randomly sampled task command from reset.
         self._set_command(np.zeros(3, dtype=np.float32))
-        result = {"obs": model_observation(self.obs)}
-        if self.camera_enabled:
-            # Include an initial frame at the reset state for causal frame alignment.
-            result.update(self._capture_camera())
-        return result
+        # Camera frames are captured after control updates, once the renderer has
+        # produced a fresh SensorContext for this episode.
+        return {"obs": model_observation(self.obs)}
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
         import torch
