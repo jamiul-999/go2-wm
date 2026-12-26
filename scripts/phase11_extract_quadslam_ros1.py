@@ -6,6 +6,7 @@ Only /low_state is read. Measured velocity is never substituted for a command.
 """
 from __future__ import annotations
 import argparse
+import json
 from pathlib import Path
 import numpy as np
 
@@ -63,7 +64,7 @@ def _downsample(t, arrays, hz):
 
 
 def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
-                quaternion_order="wxyz"):
+                quaternion_order="wxyz", bag_sha256=None):
     try:
         import rosbag
     except ImportError as exc:
@@ -97,11 +98,19 @@ def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
                         gravity_body=arrays[1].astype(np.float32),
                         joint_pos=arrays[2].astype(np.float32),
                         joint_vel=arrays[3].astype(np.float32))
-    return {"bag": str(bag_path), "output": str(output), "samples": len(ts),
-            "target_hz": target_hz, "topic": topic,
-            "joint_order": "FR_hip,FR_thigh,FR_calf,FL_hip,FL_thigh,FL_calf,RR_hip,RR_thigh,RR_calf,RL_hip,RL_thigh,RL_calf",
-            "timestamp_source": "ROS bag record timestamp",
-            "quaternion_order": quaternion_order}
+    manifest = {"source_dataset": "Quadruped-SLAM / QuadSLAM",
+        "source_dataset_url": "https://github.com/EN3D-Lab/Quadruped-SLAM-dataset",
+        "source_bag": str(bag_path), "bag_sha256": bag_sha256,
+        "extractor": "phase11_extract_quadslam_ros1.py", "extractor_version": 1,
+        "samples": len(ts), "target_hz": target_hz, "topic": topic,
+        "joint_order": "FR_hip,FR_thigh,FR_calf,FL_hip,FL_thigh,FL_calf,RR_hip,RR_thigh,RR_calf,RL_hip,RL_thigh,RL_calf",
+        "timestamp_source": "ROS bag record timestamp", "quaternion_order": quaternion_order,
+        "license_status": "Check current dataset repository license and citation terms before use."}
+    Path(output).with_suffix(".json").write_text(json.dumps(manifest, indent=2))
+    return {"bag": str(bag_path), "output": str(output), "manifest": str(Path(output).with_suffix(".json")),
+            "samples": len(ts), "target_hz": target_hz, "topic": topic,
+            "joint_order": manifest["joint_order"], "timestamp_source": manifest["timestamp_source"],
+            "quaternion_order": quaternion_order, "bag_sha256": bag_sha256}
 
 
 def main():
@@ -109,8 +118,9 @@ def main():
     p.add_argument("--bag", required=True); p.add_argument("--output", required=True)
     p.add_argument("--topic", default="/low_state"); p.add_argument("--target-hz", type=float, default=50.0)
     p.add_argument("--quaternion-order", choices=["wxyz", "xyzw"], default="wxyz")
+    p.add_argument("--bag-sha256", default=None)
     a = p.parse_args()
-    print(extract_bag(a.bag, a.output, a.topic, a.target_hz, a.quaternion_order))
+    print(extract_bag(a.bag, a.output, a.topic, a.target_hz, a.quaternion_order, a.bag_sha256))
 
 
 if __name__ == "__main__":
