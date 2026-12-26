@@ -43,6 +43,7 @@ def _one_replay(context, prefix, target, scale, candidates):
         expected_simulator_commit=expected_commit,
         expected_checkpoint_sha256=context.get("checkpoint_sha256"),
         domain_randomization_overrides=context.get("domain_randomization_overrides") or {},
+        **(context.get("planner_sensor_corruption") or {}),
     )
     try:
         prefix = np.asarray(prefix, dtype=np.float32).reshape(-1, 3)

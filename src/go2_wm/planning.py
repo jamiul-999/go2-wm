@@ -250,6 +250,7 @@ def generate_decisions(
                         "controller_checkpoint": meta.get("controller_checkpoint") or meta.get("checkpoint"),
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
                         "domain_randomization_overrides": meta.get("domain_randomization_overrides", {}),
+                        "planner_sensor_corruption": meta.get("planner_sensor_corruption", {}),
                         "replay_prefix_commands": actions[:t].tolist(),
                         "initial_model_observation": obs[t].tolist(),
                         "initial_obs_scale": np.asarray(obs_scale).tolist(),

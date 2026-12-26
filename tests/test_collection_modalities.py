@@ -38,6 +38,8 @@ class MultimodalFakeAdapter:
             "imu_accel": np.asarray([0.0, 0.0, 9.81], dtype=np.float32),
             "imu_gyro": np.zeros(3, dtype=np.float32),
             "imu_timestamp": t - 1.0,
+            "planner_observation_timestamp": t - 1.0,
+            "next_planner_observation_timestamp": t,
             "foot_current_air_time": np.zeros(4, dtype=np.float32),
             "foot_last_air_time": np.zeros(4, dtype=np.float32),
             "foot_current_contact_time": np.ones(4, dtype=np.float32),
