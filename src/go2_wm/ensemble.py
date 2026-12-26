@@ -143,13 +143,22 @@ def evaluate(shard, checkpoint, split_name="test_id", device=None):
     predictive_var = np.mean(np.stack(variances), axis=0) + epistemic
     mean_pred = pred.mean(axis=0)
     error = mean_pred - y
+    std = np.sqrt(np.maximum(predictive_var, 1e-12))
+    coverage = {}
+    for level, z in ((0.50, 0.67449), (0.80, 1.28155), (0.90, 1.64485), (0.95, 1.95996)):
+        coverage[f"{int(level * 100)}pct"] = {
+            "all_targets": float(np.mean(np.abs(error) <= z * std)),
+            "state_delta": float(np.mean(np.abs(error[:, :-1]) <= z * std[:, :-1])),
+            "reward": float(np.mean(np.abs(error[:, -1]) <= z * std[:, -1])),
+        }
     return {
         "split": split_name, "episodes": len(ids), "transitions": len(y),
         "state_delta_rmse": float(np.sqrt(np.mean(error[:, :-1] ** 2))),
         "reward_rmse": float(np.sqrt(np.mean(error[:, -1] ** 2))),
         "mean_ensemble_disagreement": float(np.mean(epistemic)),
         "mean_predictive_variance": float(np.mean(predictive_var)),
-        "note": "Disagreement is an uncertainty proxy, not calibrated decision risk.",
+        "empirical_predictive_interval_coverage": coverage,
+        "note": "Coverage is a basic calibration diagnostic; disagreement is not calibrated decision risk.",
     }
 
 
