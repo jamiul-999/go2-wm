@@ -103,10 +103,11 @@ go2wm-convert-rollouts --inputs "${NPZS[@]}" --output outputs/go2_episodes.h5 \
   --episode-ids "${IDS[@]}"
 python scripts/phase4_eda.py --shard outputs/go2_episodes.h5 --output-dir outputs/phase4_eda
 go2wm-validate --help
-go2wm-split --help
+python scripts/phase4_make_splits.py --shard outputs/go2_episodes.h5 \
+  --output outputs/splits.json --seed 2026 --ood-prefix ood_
 ```
 
-Use the validator and splitter CLI help to confirm the installed version's exact options, then create one split manifest with separate `train`, `validation`, `test_id` and `test_ood` episode-ID lists. Put all ID episodes into train/validation/test_id with a fixed random seed; reserve every predeclared OOD episode for test_ood. The split manifest must be saved and reused unchanged by all three models and downstream risk analysis. Do not proceed until validation reports no non-finite arrays, mismatched transition lengths, duplicate IDs or invalid terminal flags.
+Run the validator and inspect its report before splitting. The included splitter identifies predeclared OOD episode IDs by the `ood_` prefix and writes separate `train`, `validation`, `test_id` and `test_ood` lists. Use explicit IDs rather than relying on accidental path ordering: the conversion command above gives ID trajectories an `id_` prefix and OOD trajectories an `ood_` prefix. The split manifest must be saved and reused unchanged by all three models and downstream risk analysis. Do not proceed until validation reports no non-finite arrays, mismatched transition lengths, duplicate IDs or invalid terminal flags.
 
 ## Phase 5 — deterministic action-conditioned MLP baseline
 
