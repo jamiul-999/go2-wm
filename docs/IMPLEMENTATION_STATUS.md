@@ -31,7 +31,7 @@ A code path may be implemented without being tested or scientifically validated.
 | 10 Planning protocol | `planning.py` generates candidate sequences and open-loop scores model-predicted rewards. | Implemented offline candidate scoring | Not CEM and not closed-loop MPC; no MuJoCo execution/reobserve/replan loop. |
 | 11 Simulator oracle | `phase8_mjlab_adapter.py` replays prefixes and each candidate; source/candidate normalized state errors are returned. JSONL runner resumes by decision ID and rejects bad costs/replay errors. | Implemented; integration gate unverified | Adapter previously passed RL config object without dataclass conversion and stepped env inside inference mode. Config/inference fixes are applied in this branch. Nonzero-prefix replay still must run in pinned Kaggle runtime. |
 | 12 Regret/epsilon | Finite-set regret can be derived from selected candidate cost and minimum candidate cost; oracle attachment rejects incomplete coverage by default. | Partial | Epsilon is currently supplied as a fixed CLI value; automate/document validation-only selection and store its provenance. Generate separate planner labels for ensemble and JEPA. |
-| 13 Risk estimator | `risk.py` uses pre-decision score margin/cost spread/uncertainty features; validation-selected probability threshold; episode split grouping. | Partial | Metrics omit AUPRC, reliability/calibration curve, FPR/FNR and richer threshold diagnostics; no predicted constraint proximity feature; epsilon selection not validation-driven by default. |
+| 13 Risk estimator | `risk.py` now uses pre-decision margin/cost spread/uncertainty and current-state summary features; validation-quantile epsilon by default; validation-selected probability threshold; AUROC/AUPRC, Brier, reliability bins, FPR/FNR and ID/OOD reports. | Implemented; tests added, execution unverified | Predicted constraint proximity remains unavailable until task-specific constraint definitions and state-index mapping are documented; current estimator is a compact logistic baseline, not a calibrated guarantee. |
 | 14 Closed-loop CEM-MPC | No sequential CEM planner was found. | Not implemented | Implement CEM candidate optimizer and simulator execute-first-segment/reobserve/replan loop. |
 | 15 Risk-aware MPC/OOD/ablations | `phase10_intervention.py` compares offline finite-candidate standard, uncertainty and risk fallback. Domain configs include low-friction and COM shift. | Partial | Offline analysis is not closed-loop intervention; no full mass/actuator/sensor/disturbance suite or modality ablations; six requested controller comparisons not all implemented. |
 | 16 Real data/sim-to-real | QuadSLAM ROS1 extraction/import and state-only transfer pipeline; docs warn about absent verified command stream. | Software implemented; data/hardware validation unavailable | Verify bag/message provenance and state alignment; no valid real counterfactual regret from passive logs; no physical Go2 deployment evidenced. |
@@ -48,6 +48,14 @@ A code path may be implemented without being tested or scientifically validated.
 - PR #1 changes and its open review history.
 
 Do not regenerate or overwrite these artifacts merely to make a clean demo.
+
+### Risk-estimator corrections in this branch
+- Default high-regret epsilon is the validation-regret quantile (90th percentile); a fixed epsilon is explicitly supported for pre-registered protocols.
+- Added current-state summary features while retaining only pre-decision inputs.
+- Added AUROC, AUPRC, Brier, reliability bins, false-positive and false-negative rates.
+- Added tests for expanded feature dimension, oracle-field invariance and risk metrics.
+
+These source and test changes have not yet been executed by CI in this audit.
 
 ### Oracle adapter corrections in this branch
 - Convert dataclass RL config with `dataclasses.asdict`; retain fallback handling for dict-like/ordinary objects.
