@@ -1,0 +1,26 @@
+{
+  "name": "ood_base_com_shift",
+  "description": "Held-out wider base center-of-mass offset range, with other randomization kept identical.",
+  "foot_friction_ranges": [
+    0.5,
+    1
+  ],
+  "encoder_bias_range": [
+    -0.015,
+    0.015
+  ],
+  "base_com_ranges": {
+    "0": [
+      -0.1,
+      0.1
+    ],
+    "1": [
+      -0.1,
+      0.1
+    ],
+    "2": [
+      -0.1,
+      0.1
+    ]
+  }
+}
