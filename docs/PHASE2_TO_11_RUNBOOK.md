@@ -159,18 +159,30 @@ This implementation is a **numeric/proprioceptive JEPA-style predictor**, not im
 
 ## Phase 8 — MPC candidate sequences and simulator-oracle finite-set regret
 
-Generate decision logs using identical seed, candidate count, horizon, stride and split for each trained model:
+Generate decision logs for **all four** episode groups. The risk model needs train and validation oracle labels as well as held-out ID/OOD labels; generating only test_id decisions would leave it without training labels. Use the same candidate count, horizon, stride and seed in every invocation:
 
 ```bash
-go2wm-plan-decisions --shard outputs/go2_episodes.h5 --split outputs/splits.json \
-  --model mlp --checkpoint checkpoints/dynamics_mlp.pt \
-  --output outputs/decisions_mlp.jsonl --split-name test_id --candidates 64 --horizon 10 --stride 25
-go2wm-plan-decisions --shard outputs/go2_episodes.h5 --split outputs/splits.json \
-  --model ensemble --checkpoint checkpoints/dynamics_ensemble.pt \
-  --output outputs/decisions_ensemble.jsonl --split-name test_id --candidates 64 --horizon 10 --stride 25
-go2wm-plan-decisions --shard outputs/go2_episodes.h5 --split outputs/splits.json \
-  --model jepa --checkpoint checkpoints/jepa_numeric.pt \
-  --output outputs/decisions_jepa.jsonl --split-name test_id --candidates 64 --horizon 10 --stride 25
+for group in train validation test_id test_ood; do
+  go2wm-plan-decisions --shard outputs/go2_episodes.h5 --split outputs/splits.json \
+    --model ensemble --checkpoint checkpoints/dynamics_ensemble.pt \
+    --output "outputs/decisions_${group}.jsonl" --split-name "$group" \
+    --candidates 64 --horizon 10 --stride 25 --seed 2026
+done
+```
+
+Generate a separate JSONL for each split so the decision IDs and oracle outputs remain traceable. Once the oracle replay gate has passed for a one-decision smoke test, complete every decision in each split and attach its matching oracle file. Then concatenate the four labeled files in a fixed order:
+
+```bash
+for group in train validation test_id test_ood; do
+  python scripts/phase8_run_oracle_jsonl.py \
+    --decisions "outputs/decisions_${group}.jsonl" \
+    --output "outputs/oracle_${group}.jsonl"
+  go2wm-attach-oracle --decisions "outputs/decisions_${group}.jsonl" \
+    --oracle "outputs/oracle_${group}.jsonl" \
+    --output "outputs/decisions_${group}_labeled.jsonl"
+done
+cat outputs/decisions_{train,validation,test_id,test_ood}_labeled.jsonl \
+  > outputs/decisions_all_labeled.jsonl
 ```
 
 Before running the full oracle, execute only one decision with the pinned mjlab runtime and check replay. The adapter replays the recorded command prefix from a seeded simulator reset with the same low-level PPO controller and checks the reconstructed 44-D proprioceptive state against the saved state using the training observation scale. It refuses to label a decision if that check fails. Run from the exact simulator checkout:
@@ -198,9 +210,9 @@ Finite-set regret for a decision is the oracle cost of the model-selected candid
 ## Phase 9 — pre-decision high-regret recognition and calibration
 
 ```bash
-go2wm-train-risk train --decisions outputs/decisions_ensemble_labeled.jsonl \
+go2wm-train-risk train --decisions outputs/decisions_all_labeled.jsonl \
   --split outputs/splits.json --output checkpoints/decision_risk.json --epsilon 0.1
-go2wm-train-risk evaluate --decisions outputs/decisions_ensemble_labeled.jsonl \
+go2wm-train-risk evaluate --decisions outputs/decisions_all_labeled.jsonl \
   --split outputs/splits.json --checkpoint checkpoints/decision_risk.json \
   --split-name test_id --output outputs/risk_test_id.json
 ```
