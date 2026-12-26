@@ -81,12 +81,12 @@ def test_multimodal_collector_preserves_asynchronous_frames_and_sensor_fields(tm
         group = h5["episodes"]["episode_1"]
         assert group["depth"].shape == (3, 8, 8)
         assert group["depth_valid"].shape == (3, 8, 8)
-        assert group["depth_timestamps"].tolist() == [0.0, 2.0, 4.0]
+        assert np.asarray(group["depth_timestamps"]).tolist() == [0.0, 2.0, 4.0]
         assert group["rgb"].shape == (3, 8, 8, 3)
-        assert group["rgb_timestamps"].tolist() == [0.0, 2.0, 4.0]
+        assert np.asarray(group["rgb_timestamps"]).tolist() == [0.0, 2.0, 4.0]
         assert group["imu_accel"].shape == (4, 3)
         assert group["imu_gyro"].shape == (4, 3)
-        assert group["imu_timestamps"].tolist() == [0.0, 1.0, 2.0, 3.0]
+        assert np.asarray(group["imu_timestamps"]).tolist() == [0.0, 1.0, 2.0, 3.0]
         for key in (
             "foot_current_air_time", "foot_last_air_time",
             "foot_current_contact_time", "foot_last_contact_time",
