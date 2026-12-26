@@ -100,7 +100,7 @@ class VisualEpisodeDataset(Dataset):
         self._h5=None
     def __len__(self): return int(self.offsets[-1])
     def _file(self):
-        if self._h5 is None: self._h5=h5py.File(self.shard,"r",swmr=True)
+        if self._h5 is None: self._h5=h5py.File(self.shard,"r")
         return self._h5
     def __getitem__(self,index):
         ep=bisect.bisect_right(self.offsets,index)-1
@@ -226,20 +226,23 @@ def evaluate(shard,checkpoint,split_name="test_id",device=None,batch_size=128):
             "predictor":ActionPredictor(p["latent_dim"],3).to(device),
             "decoder":StateDecoder(p["latent_dim"],44).to(device)}
         for k,m in modules.items(): m.load_state_dict(p[k]); m.eval()
-        errors=[]; reward_errors=[]; latent_errors=[]
+        errors=[]; reward_errors=[]; latent_errors=[]; cursor=0
         loader=DataLoader(ds,batch_size=batch_size,shuffle=False)
         with torch.no_grad():
             for batch in loader:
                 ob,ac,nob,rew,dep,mask,ndep,nmask=[x.to(device) for x in batch]
+                batch_stop=cursor+len(ob)
                 ob=(ob-torch.as_tensor(p["obs_mean"],device=device))/torch.as_tensor(p["obs_std"],device=device)
                 ac=(ac-torch.as_tensor(p["action_mean"],device=device))/torch.as_tensor(p["action_std"],device=device)
                 nob=(nob-torch.as_tensor(p["obs_mean"],device=device))/torch.as_tensor(p["obs_std"],device=device)
                 _,zn,delta,pred_reward=_predict(modules,ob,ac,dep,mask,None,None,None,None)
                 target=modules["fusion"](nob,modules["depth_encoder"](ndep,nmask))
-                errors.append((delta*(torch.as_tensor(p["obs_std"],device=device))).cpu().numpy()
-                              -(ds.next_obs[sum(map(len,errors)):sum(map(len,errors))+len(ob)]*np.asarray(p["obs_std"])+np.asarray(p["obs_mean"])-ds.obs[sum(map(len,errors)):sum(map(len,errors))+len(ob)]*np.asarray(p["obs_std"])-np.asarray(p["obs_mean"]))))
+                predicted_delta=(delta*torch.as_tensor(p["obs_std"],device=device)).cpu().numpy()
+                target_delta=ds.next_obs[cursor:batch_stop]-ds.obs[cursor:batch_stop]
+                errors.append(predicted_delta-target_delta)
                 reward_errors.append((pred_reward-rew.reshape(-1)).cpu().numpy())
                 latent_errors.append((zn-target).pow(2).mean(1).cpu().numpy())
+                cursor=batch_stop
         er=np.concatenate(errors); rr=np.concatenate(reward_errors); le=np.concatenate(latent_errors)
         return {"split":split_name,"episodes":len(ds.records),"transitions":len(ds),
             "state_delta_rmse":float(np.sqrt(np.mean(er**2))),
