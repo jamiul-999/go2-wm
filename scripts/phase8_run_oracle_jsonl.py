@@ -40,6 +40,8 @@ def run(decisions,output,start=0,stop=None,max_state_error=.05):
                 raise ValueError(f"{did}: invalid simulator costs")
             row={"decision_id":did,"episode_id":r["episode_id"],"timestep":r["timestep"],
                  "candidate_costs":costs.tolist(),"initial_state_error":err,
+                 "source_replay_state_error":result.get("source_replay_state_error",err),
+                 "candidate_replay_state_errors":result.get("candidate_replay_state_errors",[]),
                  "cost_definition":result.get("cost_definition"),"simulator_git_commit":ctx["simulator_git_commit"]}
             f.write(json.dumps(row)+"\n"); f.flush()
             done[did]=row
