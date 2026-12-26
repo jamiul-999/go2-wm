@@ -219,7 +219,7 @@ go2wm-train-risk evaluate --decisions outputs/decisions_all_labeled.jsonl \
   --split-name test_id --output outputs/risk_test_id.json
 ```
 
-The `epsilon` high-regret threshold is in the units of the chosen simulator cost. Set it using the research protocol and validation data before inspecting test labels. Report prevalence, AUROC, Brier score, precision, recall, F1, specificity and calibration. The risk model must not read candidate oracle costs, simulator outcomes, future residuals, next states or regret as features.
+By default, `epsilon` is selected as the 90th percentile of validation-episode finite-set regret; the selected value and method are saved in the risk checkpoint. A fixed `--epsilon` is permitted only when pre-registered independently of test labels. The probability threshold is selected on validation data. Report prevalence, AUROC/AUPRC, Brier score, reliability bins, false-positive and false-negative rates, precision, recall, F1 and specificity. The risk model must not read candidate oracle costs, simulator outcomes, future residuals, next states or regret as features.
 
 ## Phase 10 — offline intervention comparison
 
