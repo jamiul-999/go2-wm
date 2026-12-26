@@ -42,8 +42,11 @@ def run(decisions,output,start=0,stop=None,max_state_error=.05):
                  "candidate_costs":costs.tolist(),"initial_state_error":err,
                  "cost_definition":result.get("cost_definition"),"simulator_git_commit":ctx["simulator_git_commit"]}
             f.write(json.dumps(row)+"\n"); f.flush()
+            done[did]=row
             print(f"{i+1}/{end}: {did} replay_error={err:.6g}")
-    return {"decisions_total":len(rows),"oracle_records":len(done)+sum(1 for _ in []),"output":str(out)}
+    return {"decisions_total":len(rows),"oracle_records":len(done),
+            "records_in_requested_range":sum(1 for r in rows[start:end] if r["decision_id"] in done),
+            "output":str(out)}
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument("--decisions",required=True)
     p.add_argument("--output",default="outputs/phase8_oracle.jsonl"); p.add_argument("--start",type=int,default=0)
