@@ -278,16 +278,34 @@ def main():
     policy = runner.get_inference_policy(device=device)
 
     robot = env.scene["robot"]
+    # mjlab entity indexing may expose site names with an entity prefix
+    # (for example, "robot/FR") rather than the bare asset name ("FR").
+    # Resolve by the final path component, while failing closed on ambiguity.
     foot_site_names = ["FR", "FL", "RR", "RL"]
     site_names = [site.name for site in robot.indexing.sites]
-    missing_sites = [name for name in foot_site_names if name not in site_names]
-    if missing_sites:
+    site_ids_by_leaf: dict[str, list[int]] = {}
+    for site_id, full_name in enumerate(site_names):
+        leaf_name = full_name.rsplit("/", 1)[-1]
+        site_ids_by_leaf.setdefault(leaf_name, []).append(site_id)
+
+    missing_sites = [
+        name for name in foot_site_names
+        if name not in site_ids_by_leaf
+    ]
+    ambiguous_sites = {
+        name: site_ids_by_leaf[name]
+        for name in foot_site_names
+        if len(site_ids_by_leaf.get(name, [])) > 1
+    }
+    if missing_sites or ambiguous_sites:
         env.close()
         raise RuntimeError(
-            f"Required Go2 foot sites not found: {missing_sites}; "
+            "Could not uniquely resolve required Go2 foot sites. "
+            f"Missing: {missing_sites}; ambiguous: {ambiguous_sites}; "
             f"available sites: {site_names}"
         )
-    foot_site_ids = [site_names.index(name) for name in foot_site_names]
+    foot_site_ids = [site_ids_by_leaf[name][0] for name in foot_site_names]
+    resolved_foot_site_names = [site_names[index] for index in foot_site_ids]
 
     contact_sensor = env.scene["feet_ground_contact"]
     contact_names = list(contact_sensor.primary_names)
@@ -493,6 +511,7 @@ def main():
         "action_target_joint_names": action_target_joint_names,
         "actuator_names": actuator_names,
         "foot_site_names_order": foot_site_names,
+        "foot_site_names_resolved": resolved_foot_site_names,
         "contact_sensor_primary_names_order": contact_names,
         "physics_dt_seconds": float(env_cfg.sim.mujoco.timestep),
         "control_dt_seconds": float(env_cfg.sim.mujoco.timestep * env_cfg.decimation),
