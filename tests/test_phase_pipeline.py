@@ -29,12 +29,24 @@ def test_candidate_scoring_returns_stable_order_and_margin():
     assert all("uncertainty_proxy" in x for x in info)
 
 def test_risk_features_do_not_depend_on_oracle_outcome_fields():
-    row={"predicted_margin":.25,"best_predicted_cost":-1.,
+    row={"predicted_margin":.25,"best_predicted_cost":-1.,"obs":[0.1,-0.2,0.3],
          "candidate_scores":[-1.,-.8],"candidate_info":[{"uncertainty_proxy":.1},{"uncertainty_proxy":.4}],
          "oracle":{"candidate_costs":[10.,-100.],"regret":999.},"future_residual":[999.]}
     first=_features(row)
     row["oracle"]={"candidate_costs":[-999.,9000.],"regret":0.}
     row["future_residual"]=[-555.]
     second=_features(row)
-    assert first.shape==(5,)
+    assert first.shape==(7,)
     assert np.array_equal(first,second)
+
+
+def test_risk_metrics_include_ranking_and_error_rates():
+    from go2_wm.risk import _metrics
+    y=np.asarray([0,1,0,1],dtype=int)
+    p=np.asarray([0.1,0.9,0.2,0.8],dtype=float)
+    result=_metrics(y,(p>=0.5).astype(int),p)
+    assert result["auroc"]==1.0
+    assert result["auprc"]==1.0
+    assert result["false_positive_rate"]==0.0
+    assert result["false_negative_rate"]==0.0
+    assert result["calibration_bins"]
