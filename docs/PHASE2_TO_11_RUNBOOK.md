@@ -234,7 +234,7 @@ This compares baseline model-MPC selection against a validation-tuned uncertaint
 
 The detailed dataset-specific protocol, schema, extraction, QC gates and claim boundaries are in [PHASE11_REAL_DATA_VALIDATION.md](PHASE11_REAL_DATA_VALIDATION.md). The primary candidate is the physical QuadSLAM Go2 dataset. It is not assumed to provide a verified high-level command stream, so its first evaluation is a matched 30-D state-only transfer diagnostic, not action-conditioned MPC validation.
 
-After downloading one ROS1 bag and sourcing the dataset's message package:
+First reconvert the simulator rollout NPZ files using the updated converter so the HDF5 shard retains raw base pose, world velocity and joint states. If those arrays are absent from the NPZ, rerun only the numeric rollout recorder with the existing PPO checkpoint; do not retrain PPO. Then download one ROS1 bag and source the dataset's message package:
 
 ```bash
 python scripts/phase11_extract_quadslam_ros1.py --bag /data/QuadSLAM/Road00.bag \
