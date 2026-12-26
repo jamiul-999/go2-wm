@@ -1,84 +1,118 @@
-# Execution plan: Phases 1–5
+# Revised execution plan
 
-This is the implementation and experiment checklist. A checked code item is not evidence that a simulator experiment has run.
+This checklist separates software scaffolding from experiments actually run. Read RESEARCH_DESIGN.md first for hypotheses, regret definition and evaluation rules.
 
-## Phase 1 — Go2 simulation bring-up
+## Phase 1 — Go2 simulator and controller bring-up
+1. Set up and pin the official unitree_rl_mjlab checkout in a compatible Kaggle/runtime environment.
+2. Confirm Go2 task and dependencies from that pinned checkout.
+3. Obtain a documented locomotion checkpoint; record provenance and SHA-256. Do not assume one is included.
+4. Inspect exact observation/action dimensions, ordering, normalization, control frequency and command ranges.
+5. Build the adapter against the actual pinned API; do not invent mjlab methods.
+6. Run stand/walk/turn smoke tests and log transitions, including terminal observations before vector-environment auto-reset.
 
-**Goal:** a known-good Go2 locomotion policy runs in the pinned simulator, and the project can read its observations/actions.
+**Deliverables:** pinned environment record, controller metadata, adapter and smoke-test rollout.
+**Exit gate:** repeatable Go2 rollouts and verified observation/action semantics. No dataset-scale generation.
 
-1. Set up the official unitree_rl_mjlab checkout in Kaggle or another compatible runtime.
-2. Pin the commit and verify the Go2 flat task exists.
-3. Load a documented pretrained/trained Go2 locomotion policy; record checkpoint source and SHA-256.
-4. Inspect observation/action dimensions and ordering from source/config.
-5. Run a short visual smoke test: stand, forward/backward, lateral motion and yaw commands where supported.
-6. Build the adapter described in GO2_MJLAB_INTEGRATION.md.
-7. Save a small smoke-test rollout and prove terminal transitions are not replaced by auto-reset observations.
+## Phase 2 — Simulator characterization and evidence-based validation
+1. Export robot, actuator, sensor, contact, terrain and task configuration.
+2. Record masses/inertias/COM, joint limits, damping/friction, actuator limits/scales, timestep, decimation, solver/integrator and sensor rates.
+3. Test standing stability, command tracking, bounds, contact behavior, falls and reset behavior.
+4. Separate documented model parameters, chosen simulator parameters, randomized parameters and unknown physical assumptions.
+5. Compare with trustworthy Go2 hardware specifications/logs only if available. Simulator-only inspection is not physical calibration.
 
-**Exit criteria:** repeatable Go2 rollout, verified controller and action semantics, aligned transition logs. No dataset-scale generation yet.
+**Deliverables:** versioned nominal configuration, parameter inventory, baseline test report and limitations.
+**Exit gate:** repeatable nominal simulation with known configuration and no unexplained control/logging failures.
 
-## Phase 2 — simulator inspection and baseline validation
+## Phase 3 — Data protocol and pilot
+Freeze a protocol defining high-level planner action, fixed low-level policy, model-input observations, evaluation-only ground truth, scenarios, randomization, OOD ranges, schema, timestamps and splits.
 
-1. Export the exact robot/task/actuator/sensor configuration.
-2. Record timestep, control decimation, solver, contact settings and terrain.
-3. Verify joint names/order, limits, actuator scales and observation normalization.
-4. Run standing and controlled locomotion tests; inspect finite values, falls, contacts and tracking error.
-5. Document which parameters are known from model files, which are randomized, and which are unvalidated against hardware.
-6. Save a versioned nominal config and validation report.
+Collect a small pilot (e.g. 10 episodes) on nominal flat terrain: standing, forward/backward, lateral, turning, combined commands and smooth transitions. Verify units, alignment, terminal-state handling and storage.
 
-**Exit criteria:** reproducible simulator configuration and documented limitations. Do not call simulator inspection physical calibration without real-robot evidence.
+Store observation, action, reward/cost, next observation, terminated/truncated, timestamps, episode metadata and optional ground truth. Keep high-level commands and low-level actuator actions separate. Ground truth must not leak into model inputs.
 
-## Phase 3 — dataset generation
+**Deliverables:** protocol/config, pilot HDF5, episode manifest and validation report.
+**Exit gate:** every transition is interpretable and aligned; ground-truth leakage is ruled out.
 
-Start with a 10-episode pilot, then a 100-episode pipeline test. Expand to roughly 500–1,000 episodes only after measuring throughput, storage and episode diversity. These are planning targets, not guarantees or statistically sufficient sample sizes.
+## Phase 4 — Dataset expansion, quality control and EDA
+1. Run a 100-episode pipeline test and profile throughput, storage and failure rate.
+2. Expand only when justified by learning curves and scenario coverage; 500–1,000 episodes is a planning range, not a statistically sufficient target.
+3. Collect nominal/ID data first. Progressively add friction, mass/COM, motor strength, damping, pushes, terrain and sensor noise/delay. Record every sampled value.
+4. Predefine OOD ranges and collect them separately. Keep pilot/calibration data out of final test.
+5. Validate missing/NaN/Inf, dimensions, timestamps, reset boundaries, transition alignment, episode completeness and camera alignment if applicable.
+6. EDA: return/length/failure distributions, command/action/state coverage, temporal traces, contact statistics, correlations and ID/OOD shifts.
+7. Split by complete episode into train/validation/test-ID/test-OOD.
 
-Each episode stores aligned arrays:
-- `obs`, `actions`, `rewards`, `next_obs`, `terminated`, `truncated`
-- optional `ground_truth_obs` for evaluation only
-- optional `rgb`/`depth` and matching `frame_timestamps`
-- strictly increasing `sim_timestamps`, when available
-- episode metadata: seed, task, controller hash, domain parameters, terrain and config identifiers
+**Deliverables:** versioned dataset, manifests, EDA and data-quality reports.
+**Exit gate:** no episode leakage, reproducible splits, scenario coverage and known data limitations.
 
-High-level command and low-level actuator action should be separate named fields in the adapter's observation/action mapping or metadata. If both are included in `actions`, document the exact concatenation/order and keep a separate command dataset where practical.
+## Phase 5 — Deterministic action-conditioned dynamics baseline
+Train a deterministic MLP on numeric proprioception and action/command input. Predict next-state delta and reward/cost. Normalize on training episodes only. Evaluate one-step and multi-step rollout prediction.
 
-Suggested behaviors: stand, forward/backward, lateral, turning, combined commands, acceleration/deceleration and command transitions. Use smooth command schedules, not independent white-noise commands every frame.
+**Purpose:** establish point-prediction baseline and verify the training/evaluation pipeline.
+**Deliverables:** checkpoint, config, learning curves, ID/OOD metrics and error-by-horizon plots.
+**Exit gate:** reproducible evaluation on held-out episodes. This model does not provide calibrated uncertainty.
 
-Randomization candidates: ground friction, mass/centre of mass, motor strength, joint damping, terrain, pushes, sensor noise and latency. Start with nominal flat-ground data; add one randomization group at a time. Define OOD parameter ranges before collecting held-out test episodes.
+## Phase 6 — Probabilistic action-conditioned ensemble
+Train Gaussian MLP members using episode-level bootstrap. Each predicts mean and variance for next-state delta and reward/cost. Report within-member variance and between-member disagreement separately.
 
-Use HDF5 with one group per complete episode. Do not split an episode across files if it complicates provenance. Write an episode manifest with split and domain metadata. Validate terminal observation handling for auto-reset vector environments.
+Evaluate one/multi-step prediction, predictive interval coverage/sharpness, calibration by condition/horizon, OOD degradation and inference cost. Compare with Phase 5 on identical splits.
 
-**Exit criteria:** reproducible dataset, complete manifest, validated transition alignment, known modality coverage and episode-level splits.
+**Deliverables:** ensemble checkpoints and uncertainty diagnostics.
+**Exit gate:** reproducible results and a clear account of what uncertainty measures and misses. Disagreement is not decision risk.
 
-## Phase 4 — EDA and data quality
+## Phase 7 — Action-conditioned JEPA-style model
+Begin only after Phases 5–6 are stable.
+1. Define observation encoder and target latent representation.
+2. Predict future latent state conditioned on the same high-level action sequence.
+3. Start with the simplest feasible modality; add RGB only after camera synchronization and compute feasibility are verified.
+4. Evaluate latent prediction and downstream physical/decision metrics. Do not equate latent loss with state RMSE.
+5. Add a JEPA ensemble only as a follow-on if justified; a single JEPA model is not inherently probabilistic.
 
-Run `go2wm-validate --shard PATH`, then `go2wm-eda --shard PATH`. Extend analysis with plots in the experiment notebook:
-- episode lengths, return and termination/fall rates
-- state/action/command histograms and temporal traces
-- joint/base velocity and contact distributions
-- missing/NaN/Inf/constant features
-- episode boundary and timestamp monotonicity checks
-- train/validation/test-ID feature distributions
-- held-out OOD parameter and observation distributions
-- image dimensions, frame rate and sensor-to-simulation timestamp alignment when vision exists
+**Deliverables:** model/checkpoint, training protocol, compute profile and matched comparison.
+**Exit gate:** reproducible action-conditioned prediction and fair comparison. If blocked by compute, report it and continue with the ensemble core.
 
-Inspect correlations and command coverage; detect reset leakage and accidental episode overlap. Use episode-level splits, not timestep-level random splits.
+## Phase 8 — MPC candidate set and counterfactual regret dataset
+1. Define MPC cost, horizon, replanning frequency, constraints and candidate-sequence generator.
+2. Sample initial states from held-out episodes/conditions.
+3. Score the same candidate sequences with each learned model; record predicted costs and selected sequence.
+4. Evaluate candidates in the simulator from equivalent copies/resets of the same initial state. Control seeds/disturbances; use paired/repeated rollouts if stochasticity matters.
+5. Compute finite-set regret: simulator cost of model-selected candidate minus minimum simulator cost among evaluated candidates.
+6. Choose epsilon on validation data; retain continuous regret and high-regret labels.
+7. Store actual outcomes as targets/audit fields only, never as risk-estimator input features.
 
-**Exit criteria:** EDA report, clean split manifest, explicit ID/OOD definition and known dataset limitations.
+**Deliverables:** MPC config, candidate-set specification, decision dataset and label audit.
+**Exit gate:** reproducible labels, explicit finite-set scope and no future/outcome leakage.
 
-## Phase 5 — probabilistic ensemble baseline
+## Phase 9 — Decision-aware risk recognition and calibration
+Compare uncertainty-only threshold, decision-margin/action-ranking baseline and combined pre-decision estimator using model predictions, ranking margin, uncertainty and predicted constraint proximity.
 
-Train an ensemble of Gaussian MLP dynamics models. Inputs are normalized `[obs_t, action_t]`; targets are `[obs_{t+1} - obs_t, reward_t]`. Train normalization statistics on train episodes only. Each member predicts a mean and log variance and is trained with Gaussian negative log likelihood.
+Predict high-regret probability and/or continuous regret. Tune only on validation. Test on untouched ID and OOD episodes. Report AUROC/AUPRC, Brier/log loss, reliability diagrams, calibration error, false-negative rate, selective risk and risk-coverage curves.
 
-Example:
-```bash
-go2wm-split --shard outputs/pilot.h5 --output outputs/split.json --seed 2026 --ood-ids ep_ood_001,ep_ood_002
-go2wm-train-ensemble --shard outputs/pilot.h5 --split outputs/split.json --output checkpoints/ensemble.pt --members 5 --epochs 50
-go2wm-evaluate-ensemble --shard outputs/pilot.h5 --checkpoint checkpoints/ensemble.pt --split test_id
-```
+**Deliverables:** estimator checkpoints, feature audit and calibration report.
+**Exit gate:** establish whether pre-decision features improve detection over uncertainty-only baselines; report calibration/OOD failures honestly.
 
-The checkpoint stores the split manifest and normalization statistics; evaluation reuses those exact test episode IDs. Report state-delta RMSE, reward RMSE, predictive variance and ensemble disagreement. Also inspect calibration (e.g. empirical coverage of predictive intervals) before interpreting uncertainty.
+## Phase 10 — Planner intervention and ablations
+Compare standard MPC, uncertainty-triggered fallback and decision-risk-triggered fallback. Define fallback before evaluation (e.g. shorter horizon, conservative verified controller or replan after a new observation). Measure cost/return, regret, falls/constraint violations, intervention rate and control smoothness.
 
-**Important boundary:** ensemble disagreement is only an epistemic-uncertainty proxy. Phase 5 does not yet train a decision-risk recognizer, compute counterfactual MPC regret, prove that uncertainty predicts action-ranking changes, or validate sim-to-real transfer. Those are subsequent phases.
+Ablate architecture, uncertainty-only vs decision-aware features, action-ranking margin, ID/OOD, prediction/MPC horizon and risk threshold. Use repeated seeds and confidence intervals where feasible.
 
-## Compute strategy
+**Deliverables:** final tables/plots, ablations, failure analysis and reproducible configs.
+**Exit gate:** show whether intervention improves outcomes at explicit task-performance/intervention cost.
 
-Run a tiny smoke test first. Profile memory, simulation throughput, HDF5 size and training time before scaling. Kaggle GPU availability and CUDA compatibility vary; check the actual assigned GPU and upstream dependency matrix rather than assuming every GPU type supports the selected MuJoCo-Warp/CUDA stack. Keep a CPU-compatible data/EDA path.
+## Phase 11 — Conditional sim-to-real evaluation
+Only if physical Go2 access or suitable real-robot data exists:
+1. Record real sensor/action conventions and align observations/actions.
+2. Evaluate open-loop prediction transfer on observed real trajectories.
+3. Evaluate risk-estimator transfer only with defensible labels/ground truth.
+4. Real counterfactual regret or closed-loop safety requires controlled interventions or another valid counterfactual design.
+5. Keep simulation robustness, real-data prediction transfer and physical closed-loop utility as separate claims.
+
+If no hardware/data is available, mark this phase not conducted; do not imply sim-to-real validation.
+
+## Compute and scope rules
+- Smoke-test before parallelization; profile the actual Kaggle GPU and verify CUDA/Warp compatibility.
+- Keep data, validation and EDA CPU-compatible where possible.
+- Begin proprioception-first; RGB/depth is an extension, not a prerequisite for the first reliable action-conditioned pipeline.
+- Scale episodes based on coverage, learning curves and metric uncertainty, not a round number.
+- Keep pilot, model-selection, ID test and OOD test strictly separate.
+- Passing software tests does not prove simulator validity or a successful research result.
