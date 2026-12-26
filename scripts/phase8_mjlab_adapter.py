@@ -77,7 +77,7 @@ def _step(env,policy,term,rl_cfg,obs,command,freeze):
         action=policy(td)
         if rl_cfg.clip_actions is not None:
             clip=float(rl_cfg.clip_actions);action=torch.clamp(action,-clip,clip)
-        action=action.clone()
+    action=action.clone()
     nxt,reward,terminated,truncated,_=env.step(action)
     return nxt,float(reward[0].detach().cpu()),bool(terminated[0].detach().cpu()),bool(truncated[0].detach().cpu())
 
