@@ -22,7 +22,7 @@ A code path may be implemented without being tested or scientifically validated.
 | 1 Simulator/PPO | Kaggle notebook, phase1 recorder, PPO checkpoint-backed rollout schema and provenance manifest. README explicitly says completion depends on inspected Kaggle run. | Implemented; experimental status unverified | Inspect actual checkpoint, run logs and rollout in Kaggle; verify pinned commit/hash. |
 | 2 Characterization | `phase2_characterize.py`, config exporter, Go2 integration docs and runbook. | Implemented; execution unverified | Export resolved runtime config and inspect physical/simulator parameter inventory. |
 | 3 Pilot protocol | Phase 3 collection script, NPZ schema, conversion and HDF5 episode writer. | Implemented; pilot artifacts referenced by handoff but not independently inspected here | Verify all 10 NPZ manifests, transition alignment, seed and metadata. |
-| 4 Large-scale collection | One-episode recorder and shell pilot loop; HDF5 writer rejects duplicate episode IDs. | Partial | No demonstrated resumable batched collector, 500–1,000 throughput/storage profile or append-only run manifest. |
+| 4 Large-scale collection | Added simulator-independent resumable batch orchestration with stable episode IDs, duplicate rejection, skip-existing behavior and append-only JSONL manifest; existing one-episode recorder remains intact. | Partial; fake-adapter tests added, CI pending | No pinned-Mjlab batch adapter, interruption/restart experiment, throughput/storage profile or demonstrated 500–1,000 episode run. HDF5 is the source of truth if a process stops after an episode write but before its manifest append. |
 | 5 Multimodal/OOD dataset | 44-D actor proprioception and 3-D twist planning contract; ground-truth joint/base/contact fields partly retained; RGB/depth schema fields exist; low-friction and COM OOD configs. | Partial | Current task does not configure RGB/depth camera sensor; IMU-specific typed schema/stream alignment is not generalized; validate OOD parameter application and camera timestamps. |
 | 6 Deterministic baseline | `dynamics.py` trains state-delta + reward MLP, train-only normalization and validation selection; one/multi-step evaluator. | Implemented; tests/execution not evidenced in this audit | Run CPU fixture tests and compare metrics on frozen ID/OOD splits. |
 | 7 Probabilistic ensemble | `ensemble.py` Gaussian MLP members with episode bootstrap; returns member predictive variances and ensemble disagreement; interval coverage. | Implemented; experimental results referenced by user but not independently inspected | Preserve aleatoric and epistemic arrays separately in reports; add calibration curves/sharpness and shared-action matched evaluation. |
@@ -48,6 +48,13 @@ A code path may be implemented without being tested or scientifically validated.
 - PR #1 changes and its open review history.
 
 Do not regenerate or overwrite these artifacts merely to make a clean demo.
+
+### Resumable collection interface in this branch
+- Added `collect_batch(...)` around the existing `Go2Adapter` protocol.
+- Supports stable episode IDs, per-episode seeds/metadata, caller-defined domain randomization through the adapter factory, skip-existing resume and append-only JSONL provenance.
+- Added fake-adapter tests for batch resume and duplicate-ID rejection.
+
+This is a generic orchestration layer, not yet a concrete pinned-Mjlab collector or measured large-scale collection run.
 
 ### Risk-estimator corrections in this branch
 - Default high-regret epsilon is the validation-regret quantile (90th percentile); a fixed epsilon is explicitly supported for pre-registered protocols.
