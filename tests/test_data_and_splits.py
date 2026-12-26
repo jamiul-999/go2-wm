@@ -149,3 +149,38 @@ def test_batch_collector_rejects_duplicate_episode_specs(tmp_path):
             lambda spec: lambda step: np.zeros(2, dtype=np.float32),
             max_steps=2,
         )
+
+
+
+def test_multimodal_schema_accepts_native_rate_streams_and_roundtrips(tmp_path):
+    from go2_wm.data import write_episode, load_episodes
+    from go2_wm.validation import validate_shard
+
+    record = episode(5)
+    record.update({
+        "imu_accel": np.zeros((20, 3), dtype=np.float32),
+        "imu_gyro": np.ones((20, 3), dtype=np.float32),
+        "imu_timestamps": np.arange(20, dtype=np.float64) * 0.005,
+        "rgb": np.zeros((2, 8, 8, 3), dtype=np.uint8),
+        "rgb_timestamps": np.asarray([0.02, 0.08], dtype=np.float64),
+        "contact_state": np.zeros((10, 4), dtype=np.uint8),
+        "contact_timestamps": np.arange(10, dtype=np.float64) * 0.01,
+    })
+    path = tmp_path / "multimodal.h5"
+    write_episode(path, "episode-mm", record, {"sensor_clock": "sim_time_seconds"})
+    loaded = list(load_episodes(path))
+    assert loaded[0][1]["imu_accel"].shape == (20, 3)
+    assert loaded[0][1]["rgb"].shape == (2, 8, 8, 3)
+    assert validate_shard(path)["errors"] == []
+
+
+def test_multimodal_schema_rejects_missing_or_nonmonotonic_sensor_timestamps():
+    from go2_wm.data import validate_episode
+
+    record = episode(4)
+    record["imu_accel"] = np.zeros((6, 3), dtype=np.float32)
+    with pytest.raises(ValueError, match="requires imu_timestamps"):
+        validate_episode(record)
+    record["imu_timestamps"] = np.asarray([0., 0.01, 0.02, 0.02, 0.04, 0.05])
+    with pytest.raises(ValueError, match="strictly increasing"):
+        validate_episode(record)

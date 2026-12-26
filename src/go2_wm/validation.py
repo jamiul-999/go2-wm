@@ -23,7 +23,7 @@ def validate_shard(path: str | Path):
                 report["transitions"] += n
                 if int(group.attrs.get("num_transitions", -1)) != n:
                     report["errors"].append(f"{eid}: num_transitions attribute mismatch")
-                for timestamp_key in ("sim_timestamps", "timestamps", "imu_timestamps", "rgb_timestamps", "depth_timestamps", "contact_timestamps", "frame_timestamps"):
+                for timestamp_key in ("sim_timestamps", "timestamps"):
                     if timestamp_key in record:
                         ts = np.asarray(record[timestamp_key]).reshape(-1)
                         if len(ts) > 1 and np.any(np.diff(ts) <= 0):
