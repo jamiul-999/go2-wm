@@ -247,10 +247,12 @@ mkdir -p outputs/phase11/raw
 go2wm-convert-rollouts --inputs "${NPZS[@]}" --output outputs/go2_episodes_phase11.h5 \
   --episode-ids "${IDS[@]}"
 
-sha256sum /data/QuadSLAM/Road00.bag > outputs/phase11/raw/road00.sha256
+BAG_SHA256=$(sha256sum /data/QuadSLAM/Road00.bag | cut -d' ' -f1)
 python scripts/phase11_extract_quadslam_ros1.py --bag /data/QuadSLAM/Road00.bag \
-  --output outputs/phase11/raw/road00_50hz.npz --topic /low_state --target-hz 50
+  --output outputs/phase11/raw/road00_50hz.npz --topic /low_state --target-hz 50 \
+  --bag-sha256 "$BAG_SHA256"
 python scripts/phase11_import_real.py --npz outputs/phase11/raw/road00_50hz.npz \
+  --metadata outputs/phase11/raw/road00_50hz.json \
   --episode-id quadslam_road00 --output outputs/phase11/quadslam_real.h5
 python -m go2_wm.phase11 prepare-sim --shard outputs/go2_episodes_phase11.h5 \
   --output outputs/phase11/sim_shared_30d.h5
