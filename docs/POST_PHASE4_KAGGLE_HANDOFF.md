@@ -222,7 +222,7 @@ go2wm-train-risk train \
   --decisions outputs/phase8/decisions_all_labeled.jsonl \
   --split outputs/phase4_planning/splits.json \
   --output outputs/phase9/decision_risk.json \
-  --epsilon YOUR_VALIDATION_CHOSEN_EPSILON
+  --epsilon-quantile 0.90
 
 go2wm-train-risk evaluate \
   --decisions outputs/phase8/decisions_all_labeled.jsonl \
