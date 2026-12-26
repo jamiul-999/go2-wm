@@ -73,3 +73,79 @@ def test_ood_episodes_are_held_out():
 def test_split_rejects_unknown_ood_ids():
     with pytest.raises(ValueError):
         make_split(["a", "b", "c"], ood_episode_ids=["not-present"])
+
+
+
+class FakeGo2Adapter:
+    def __init__(self, seed):
+        self.seed = seed
+        self.obs = np.zeros(3, dtype=np.float32)
+        self.closed = False
+
+    def reset(self, seed=None):
+        self.obs = np.zeros(3, dtype=np.float32)
+        return {"obs": self.obs.copy()}
+
+    def step(self, command):
+        action = np.asarray(command, dtype=np.float32)
+        nxt = self.obs + np.array([action[0], action[1], 0.1], dtype=np.float32)
+        transition = {
+            "next_obs": nxt.copy(),
+            "action": action.copy(),
+            "reward": 1.0,
+            "terminated": False,
+            "truncated": False,
+            "sim_timestamp": float(np.sum(nxt)),
+        }
+        self.obs = nxt
+        return transition
+
+    def metadata(self):
+        return {"adapter": "fake", "seed": self.seed}
+
+    def close(self):
+        self.closed = True
+
+
+def test_resumable_batch_collector_skips_completed_episodes(tmp_path):
+    from go2_wm.collector import collect_batch
+
+    shard = tmp_path / "batch.h5"
+    manifest = tmp_path / "batch.jsonl"
+    created = []
+
+    def adapter_factory(spec):
+        created.append(spec["episode_id"])
+        return FakeGo2Adapter(spec["seed"])
+
+    def schedule_factory(spec):
+        return lambda step: np.asarray([0.1, -0.1], dtype=np.float32)
+
+    first = collect_batch(
+        adapter_factory, [{"episode_id": "ep-a", "seed": 11}], shard,
+        schedule_factory, max_steps=3, manifest_path=manifest,
+    )
+    assert first["written_episode_ids"] == ["ep-a"]
+    second = collect_batch(
+        adapter_factory,
+        [{"episode_id": "ep-a", "seed": 11}, {"episode_id": "ep-b", "seed": 12}],
+        shard, schedule_factory, max_steps=3, manifest_path=manifest,
+    )
+    assert second["skipped_existing_episode_ids"] == ["ep-a"]
+    assert second["written_episode_ids"] == ["ep-b"]
+    assert created == ["ep-a", "ep-b"]
+    assert list_episodes(shard) == ["ep-a", "ep-b"]
+    assert len(manifest.read_text().splitlines()) == 2
+
+
+def test_batch_collector_rejects_duplicate_episode_specs(tmp_path):
+    from go2_wm.collector import collect_batch
+
+    with pytest.raises(ValueError, match="duplicate"):
+        collect_batch(
+            lambda spec: FakeGo2Adapter(spec["seed"]),
+            [{"episode_id": "same", "seed": 1}, {"episode_id": "same", "seed": 2}],
+            tmp_path / "batch.h5",
+            lambda spec: lambda step: np.zeros(2, dtype=np.float32),
+            max_steps=2,
+        )
