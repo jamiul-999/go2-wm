@@ -29,12 +29,15 @@ def convert_one(npz_path, shard_path, episode_id=None):
     if "policy_action_raw" in d: record["low_level_actions"]=np.asarray(d["policy_action_raw"],np.float32)
     elif "actions" in d: record["low_level_actions"]=np.asarray(d["actions"],np.float32)
     if "obs__critic" in d: record["ground_truth_obs"]=np.asarray(d["obs__critic"],np.float32)
-    for key in ("ground_truth__sim_time","ground_truth__joint_pos","ground_truth__joint_vel",
-                "ground_truth__base_pose_w","ground_truth__base_velocity_w","ground_truth__foot_found",
-                "ground_truth__foot_force","ground_truth__foot_site_pose_w","ground_truth__foot_site_velocity_w"):
-        if key in d:
-            name=key.replace("ground_truth__","")
-            if name=="sim_time": record["sim_timestamps"]=np.asarray(d[key],np.float64).reshape(n)
+    raw_fields={"ground_truth__sim_time":"sim_timestamps",
+      "ground_truth__joint_pos":"ground_truth_joint_pos","ground_truth__joint_vel":"ground_truth_joint_vel",
+      "ground_truth__base_pose_w":"ground_truth_base_pose_w","ground_truth__base_velocity_w":"ground_truth_base_velocity_w",
+      "next_ground_truth__joint_pos":"next_ground_truth_joint_pos","next_ground_truth__joint_vel":"next_ground_truth_joint_vel",
+      "next_ground_truth__base_pose_w":"next_ground_truth_base_pose_w","next_ground_truth__base_velocity_w":"next_ground_truth_base_velocity_w"}
+    for source,dest in raw_fields.items():
+        if source in d: record[dest]=np.asarray(d[source])
+    for key in ("ground_truth__foot_found","ground_truth__foot_force","ground_truth__foot_site_pose_w","ground_truth__foot_site_velocity_w"):
+        if key in d: record[key.replace("ground_truth__","")]=np.asarray(d[key])
     eid=str(episode_id if episode_id is not None else f"{src.parent.name}-{src.stem}")
     metadata={"source_npz":str(src),"source_manifest":str(manifest_path),
               "seed":manifest.get("seed"),"task":manifest.get("task"),
@@ -43,6 +46,7 @@ def convert_one(npz_path, shard_path, episode_id=None):
               "controller_checkpoint":manifest.get("checkpoint"),
               "control_dt_seconds":manifest.get("control_dt_seconds"),
               "control_frequency_hz":manifest.get("control_frequency_hz"),
+              "joint_names_entity_order":manifest.get("joint_names_entity_order"),
               "domain_randomization_overrides":manifest.get("domain_randomization_overrides",{}),
               "randomization_events":manifest.get("randomization_events",{}),
               "model_observation":"actor proprioception with embedded command [6:9] removed",
