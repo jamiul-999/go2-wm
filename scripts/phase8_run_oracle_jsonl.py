@@ -10,12 +10,20 @@ def run(decisions,output,start=0,stop=None,max_state_error=.05):
     src=Path(decisions); rows=[json.loads(x) for x in src.read_text().splitlines() if x.strip()]
     end=len(rows) if stop is None else min(stop,len(rows))
     if not 0<=start<=end<=len(rows): raise ValueError("Invalid decision range")
+    ids=[r.get("decision_id") for r in rows]
+    if any(x is None for x in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Decision JSONL must contain unique, non-empty decision_id values.")
+    if not np.isfinite(max_state_error) or max_state_error <= 0:
+        raise ValueError("max_state_error must be a positive finite value.")
     out=Path(output); out.parent.mkdir(parents=True,exist_ok=True)
     done={}
     if out.exists():
         for line in out.read_text().splitlines():
             if line.strip():
-                x=json.loads(line); done[x["decision_id"]]=x
+                x=json.loads(line)
+                if x["decision_id"] in done:
+                    raise ValueError(f"Duplicate decision_id in existing oracle output: {x['decision_id']}")
+                done[x["decision_id"]]=x
     with out.open("a") as f:
         for i in range(start,end):
             r=rows[i]; did=r["decision_id"]
