@@ -1,21 +1,23 @@
 # Implementation status and evidence
 
-**Branch:** \`codex/research-proposal-alignment\`  
+**Branch:** `codex/research-proposal-alignment`  
 **Audit date:** 2026-12-27  
-**Simulator contract:** Unitree checkout commit \`9a8e1313c762e7f21ca9543950c8323a7d24e230\`  
+**Simulator contract:** Unitree checkout commit `9a8e1313c762e7f21ca9543950c8323a7d24e230`  
 **Evidence boundary:** Repository source and prior user-provided Kaggle logs. The changes in this revision have not yet been executed inside the user's Kaggle runtime. CI status must be read from the commit's GitHub Actions result; a green unit-test workflow is not Mjlab integration evidence.
 
 ## Implemented in this revision
 
+The collector implementation in the latest branch revision is the resumable adapter-driven implementation; an earlier incomplete collector draft was superseded before the current validation run.
+
 | Area | Code now present | Verification boundary |
 |---|---|---|
-| Pinned simulator collection | Concrete \`PinnedGo2MjlabAdapter\` using the pinned task registry, Go2 twist term, actor observation, PPO runner, and foot-contact sensor. Checks simulator commit and records checkpoint hash/package versions. | Requires Kaggle/Mjlab integration run. |
-| High-level action contract | HDF5 \`actions\` are the 3-D twist commands. The clipped PPO motor output and raw policy output are stored in separate arrays. The 44-D model state excludes the embedded command slots from the 47-D actor observation. | Pure schema behavior is unit-testable; simulator values still need runtime verification. |
+| Pinned simulator collection | Concrete `PinnedGo2MjlabAdapter` using the pinned task registry, Go2 twist term, actor observation, PPO runner, and foot-contact sensor. Checks simulator commit and records checkpoint hash/package versions. | Requires Kaggle/Mjlab integration run. |
+| High-level action contract | HDF5 `actions` are the 3-D twist commands. The clipped PPO motor output and raw policy output are stored in separate arrays. The 44-D model state excludes the embedded command slots from the 47-D actor observation. | Pure schema behavior is unit-testable; simulator values still need runtime verification. |
 | Physical state capture | Per-transition joint position/velocity, base pose/velocity, foot contact state/force, foot site pose/velocity, and current/next simulator timestamps. | Verify shapes and sensor naming against the running pinned environment. |
 | Domain randomization | Explicit nominal, randomized training, low-friction OOD, and COM-shift OOD profiles, recorded in per-episode metadata. | Distribution ranges and resulting sampled values must be audited from actual output. |
 | Batch collection | CLI, deterministic high-level command schedule, stable per-episode IDs and seeds, HDF5 resume, append-only JSONL manifest. | Large-scale throughput/storage and long-run stability remain unmeasured. |
 | Crash recovery | HDF5 episode staging group is moved to its stable ID only after arrays and metadata flush. Interrupted pending groups are ignored by readers and reported by validation. Missing manifest rows are reconstructed from committed HDF5 metadata on resume. | Filesystem/process-interruption experiment remains to be run. |
-| Episode split | OOD split membership can be inferred from \`ood_*\` collection-profile metadata; episode-level leakage validation remains. | Validate resulting counts and domains before training. |
+| Episode split | OOD split membership can be inferred from `ood_*` collection-profile metadata; episode-level leakage validation remains. | Validate resulting counts and domains before training. |
 | Matched model evaluation | Common evaluation harness runs MLP, Gaussian ensemble, and numeric JEPA on identical held-out episodes and logged command sequences; reports one-step errors, feature-group errors, autoregressive open-loop state/reward errors, and checkpoint hashes. | Needs fresh training checkpoints and a real research shard. |
 | Risk estimator | Added inference function for saved pre-decision logistic risk model. Risk features remain current observation and candidate/model diagnostics only. | Must validate probability calibration on held-out decisions and runtime feature distribution. |
 | Risk-aware MPC | Risk-gated closed-loop CEM reruns the optimizer with a non-negative uncertainty penalty when validation-thresholded risk probability is high; records probabilities and intervention rate. | Unit tests/fake-adapter checks are not a simulator experiment. |
@@ -46,7 +48,7 @@ These pilot assets are not replaced by the new research shard.
 ## Immediate Kaggle validation sequence
 
 1. Switch to this branch without discarding Kaggle-local changes; verify exact Unitree commit and PPO checkpoint hash.
-2. Install the repository editable with \`--no-deps\`; do not reinstall the simulator stack.
+2. Install the repository editable with `--no-deps`; do not reinstall the simulator stack.
 3. Run the collection CLI for 2–10 smoke episodes and verify HDF5 schema, action dimensions, ground-truth arrays, timestamps, domain metadata, and manifest.
 4. Run the collection CLI again with identical IDs to confirm resume skips committed episodes. Simulate a missing manifest row and confirm it is repaired.
 5. Measure transitions/second, storage/episode, and failure rate before scaling toward hundreds of episodes.

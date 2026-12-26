@@ -90,6 +90,33 @@ def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-np.clip(x, -30, 30)))
 
 
+def predict_risk_probability(row, checkpoint_or_payload):
+    """Predict high-regret probability using pre-decision features only."""
+    payload = (
+        json.loads(Path(checkpoint_or_payload).read_text(encoding="utf-8"))
+        if isinstance(checkpoint_or_payload, (str, Path))
+        else dict(checkpoint_or_payload)
+    )
+    if payload.get("model_type") != "linear_logistic_predecision_regret":
+        raise ValueError("Unsupported risk checkpoint model_type")
+    if payload.get("feature_names") != list(FEATURES):
+        raise ValueError("Risk checkpoint feature schema does not match this code")
+    features = _features(row)
+    mean = np.asarray(payload.get("mean"), dtype=np.float64)
+    std = np.asarray(payload.get("std"), dtype=np.float64)
+    weights = np.asarray(payload.get("weights"), dtype=np.float64)
+    bias = float(payload.get("bias"))
+    if (mean.shape != features.shape or std.shape != features.shape
+            or weights.shape != features.shape or not np.isfinite(mean).all()
+            or not np.isfinite(std).all() or np.any(std <= 0)
+            or not np.isfinite(weights).all() or not np.isfinite(bias)):
+        raise ValueError("Risk checkpoint has invalid feature normalization or weights")
+    probability = float(_sigmoid(((features - mean) / std) @ weights + bias))
+    if not np.isfinite(probability):
+        raise ValueError("Risk checkpoint produced a non-finite probability")
+    return probability
+
+
 def _fit(X, y, steps=5000, lr=0.03, l2=1e-3):
     w = np.zeros(X.shape[1])
     b = 0.0
@@ -225,7 +252,8 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
     if out.exists():
         raise FileExistsError(f"Refusing to overwrite existing risk checkpoint: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(payload, indent=2))
+    with out.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, indent=2))
     return payload
 
 
@@ -279,7 +307,8 @@ def main():
         if output.exists():
             raise FileExistsError(f"Refusing to overwrite existing risk report: {output}")
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps(result, indent=2))
+        with output.open("x", encoding="utf-8") as stream:
+            stream.write(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 
 

@@ -245,11 +245,16 @@ class PinnedGo2MjlabAdapter:
         self.command_term.is_standing_env[0] = False
         self.command_term.vel_command_w[0] = command_tensor
         self.command_term.time_left[0] = 1.0e9
+        self.command_term.is_forward_env[0] = False
         actor = self.obs["actor"]
         actor[0, 6:9] = command_tensor
-        phase = (self.env.episode_length_buf[0].float() * self.env.step_dt) % 0.6 / 0.6
-        actor[0, 9] = torch.sin(2 * torch.pi * phase)
-        actor[0, 10] = torch.cos(2 * torch.pi * phase)
+        total_command = torch.linalg.vector_norm(command_tensor[:2]) + torch.abs(command_tensor[2])
+        if bool((total_command <= 0.1).item()):
+            actor[0, 9:11] = 0.0
+        else:
+            phase = (self.env.episode_length_buf[0].float() * self.env.step_dt) % 0.6 / 0.6
+            actor[0, 9] = torch.sin(2 * torch.pi * phase)
+            actor[0, 10] = torch.cos(2 * torch.pi * phase)
 
     def _snapshot(self) -> dict[str, np.ndarray]:
         data = self.robot.data
@@ -258,15 +263,28 @@ class PinnedGo2MjlabAdapter:
             "sim_timestamp": _env0(self.env.sim.data.time),
             "ground_truth_joint_pos": _env0(data.joint_pos),
             "ground_truth_joint_vel": _env0(data.joint_vel),
+            "ground_truth_joint_acc": _env0(data.joint_acc),
+            "ground_truth_joint_pos_target": _env0(data.joint_pos_target),
+            "ground_truth_joint_vel_target": _env0(data.joint_vel_target),
+            "ground_truth_joint_effort_target": _env0(data.joint_effort_target),
             "ground_truth_base_pose_w": _env0(data.root_link_pose_w),
             "ground_truth_base_velocity_w": _env0(data.root_link_vel_w),
             "foot_site_pose_w": _env0(data.site_pose_w[:, self.foot_site_ids]),
             "foot_site_velocity_w": _env0(data.site_vel_w[:, self.foot_site_ids]),
         }
-        for name, attr in (("foot_found", "found"), ("foot_force", "force")):
+        for name, attr in (
+            ("foot_found", "found"), ("foot_force", "force"),
+            ("foot_current_air_time", "current_air_time"),
+            ("foot_last_air_time", "last_air_time"),
+            ("foot_current_contact_time", "current_contact_time"),
+            ("foot_last_contact_time", "last_contact_time"),
+        ):
             value = getattr(sensor, attr, None)
             if value is not None:
                 result[name] = _env0(value)
+        ctrl_ids = self.robot.indexing.ctrl_ids
+        if ctrl_ids is not None and len(ctrl_ids) > 0:
+            result["actuator_ctrl"] = _env0(data.data.ctrl[:, ctrl_ids])
         return result
 
     def reset(self, seed: int | None = None) -> dict[str, np.ndarray]:
@@ -276,6 +294,9 @@ class PinnedGo2MjlabAdapter:
         self.obs, _ = self.env.reset(seed=use_seed)
         self.obs = self._as_tensor_dict(self.obs)
         self._steps = 0
+        # Start with a neutral command so the initial gait-phase observation
+        # cannot inherit a randomly sampled task command from reset.
+        self._set_command(np.zeros(3, dtype=np.float32))
         return {"obs": model_observation(self.obs)}
 
     def step(self, command: np.ndarray) -> dict[str, Any]:
@@ -291,7 +312,6 @@ class PinnedGo2MjlabAdapter:
                 f"Command {command.tolist()} is outside Go2 play bounds "
                 f"{TWIST_LOW.tolist()}..{TWIST_HIGH.tolist()}"
             )
-        current_state = model_observation(self.obs)
         current_snapshot = self._snapshot()
         self._set_command(command)
         with torch.inference_mode():
@@ -315,8 +335,6 @@ class PinnedGo2MjlabAdapter:
             "reward": float(reward[0].detach().cpu()),
             "terminated": bool(terminated[0].detach().cpu()),
             "truncated": bool(truncated[0].detach().cpu()),
-            "ground_truth_obs": current_state,
-            "next_ground_truth_obs": model_observation(next_obs),
             "next_sim_timestamp": _env0(self.env.sim.data.time),
         }
         transition.update(current_snapshot)
@@ -326,6 +344,23 @@ class PinnedGo2MjlabAdapter:
         self.obs = next_obs
         self._steps += 1
         return transition
+
+    def _domain_randomization_snapshot(self) -> dict[str, Any]:
+        values = {}
+        for name, value in (
+            ("encoder_bias", getattr(self.robot.data, "encoder_bias", None)),
+            ("geom_friction", getattr(self.robot.data.model, "geom_friction", None)),
+            ("body_ipos", getattr(self.robot.data.model, "body_ipos", None)),
+        ):
+            if value is None:
+                continue
+            try:
+                array = _to_numpy(value)
+                if np.issubdtype(array.dtype, np.number) and np.isfinite(array).all():
+                    values[name] = array.tolist()
+            except Exception as exc:
+                values[name] = {"capture_error": str(exc)}
+        return values
 
     def metadata(self) -> dict[str, Any]:
         physics_dt = float(self.cfg.sim.mujoco.timestep)
@@ -355,6 +390,7 @@ class PinnedGo2MjlabAdapter:
             "foot_names_order": list(GO2_FOOT_NAMES),
             "contact_sensor_primary_names": self.contact_names,
             "domain_randomization_overrides": self.domain_overrides,
+            "domain_randomization_realized": self._domain_randomization_snapshot(),
             "camera_capture": False,
             "notes": [
                 "The default Unitree Go2 flat task has no configured RGB/depth camera.",
