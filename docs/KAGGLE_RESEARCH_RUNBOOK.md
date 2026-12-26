@@ -85,7 +85,8 @@ python $WM/scripts/phase4_collect_mjlab.py \
 
 The available profiles are `nominal`, `train_randomized`,
 `ood_low_friction`, `ood_com_shift`, `ood_mass_scale`, `ood_actuator_shift`,
-`ood_sensor_noise`, `ood_observation_delay`, and `ood_joint_position_dropout`. The randomized training profile varies friction,
+`ood_sensor_noise`, `ood_observation_delay`, `ood_joint_position_dropout`,
+`ood_rough_terrain`, and `ood_push_disturbance`. The randomized training profile varies friction,
 encoder bias, base COM, physically consistent body mass/inertia, and actuator
 PD gains/effort limits. The two additional OOD profiles isolate body
 mass/inertia scaling and actuator gain/effort shifts respectively. The first collection pass should
@@ -321,3 +322,28 @@ steps of observation delay. The dropout profile zeroes the joint-position
 group. These controlled observation ablations are not hardware sensor-fault
 emulation. Use the corresponding profile in `go2wm-run-mpc` for paired
 closed-loop comparisons.
+
+
+## Terrain and external-disturbance OOD
+
+Two additional profiles preserve the 47-D flat-task PPO observation contract.
+`ood_rough_terrain` keeps the flat Go2 actor observation and low-level policy,
+but swaps the plane for the pinned Unitree rough-terrain generator. It randomizes
+the generated terrain on reset. `ood_push_disturbance` adds an interval body
+velocity perturbation to the flat task. The same profile flags are embedded in
+oracle context and replayed with the same seed.
+
+```bash
+python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
+  --checkpoint "$POLICY" --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_rough_terrain --episodes 10 --steps 1000 --seed 97000 \
+  --camera-depth --camera-size 64 --camera-interval 5
+
+python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
+  --checkpoint "$POLICY" --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_push_disturbance --episodes 10 --steps 1000 --seed 98000
+```
+
+Terrain and push profiles are independent from mass/actuator/sensor OOD
+profiles. Keep their episode IDs and splits separate; do not mix conditions
+when claiming which shift causes a reliability change.

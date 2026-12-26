@@ -99,3 +99,15 @@ The stream stores source-observation timestamps, and the oracle adapter receives
 the recorded corruption settings for deterministic prefix replay. Unit tests
 cover reproducibility, group boundaries, delay timestamps and invalid inputs;
 a real Kaggle replay test is still required.
+
+
+## Terrain and disturbance robustness
+
+The flat Go2 task can opt into a rough-terrain OOD mode without swapping the
+low-level PPO actor contract: the adapter copies the terrain generator from the
+pinned Unitree rough config into the flat task config and retains the flat
+actor observation group. A separate push profile re-adds the pinned
+`push_by_setting_velocity` interval event removed by play mode. Both flags are
+recorded in episode metadata and replayed during oracle candidate simulation.
+These config adaptations require a short real Mjlab validation; they are not
+simulator evidence merely because the code imports or unit tests pass.
