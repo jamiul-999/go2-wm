@@ -197,9 +197,26 @@ go2wm-attach-oracle \
   --output "$WM/outputs/research/ensemble_train_labeled_v1.jsonl"
 ```
 
-Use one unique output path per split and model. Combine the four completed
-labeled split files into a new, versioned JSONL file before risk training; do
-not use shell redirection to overwrite an earlier artifact.
+Use one unique output path per split and model. After attaching oracle
+labels to all four splits, merge only files from the **same model architecture**.
+The merger rejects duplicate decision IDs, missing oracle labels, inconsistent
+candidate arrays and mixed architectures:
+
+```bash
+go2wm-merge-jsonl \
+  --input "$WM/outputs/research/ensemble_train_labeled_v1.jsonl" \
+  --input "$WM/outputs/research/ensemble_validation_labeled_v1.jsonl" \
+  --input "$WM/outputs/research/ensemble_test_id_labeled_v1.jsonl" \
+  --input "$WM/outputs/research/ensemble_test_ood_labeled_v1.jsonl" \
+  --expected-model ensemble --min-rows 20 \
+  --output "$WM/outputs/research/ensemble_all_labeled_v1.jsonl"
+```
+
+Risk training filters episodes using the frozen split manifest: it fits on
+train episodes, selects regret epsilon and probability threshold on validation,
+and never fits on test-ID/OOD records. Keep a separate merged file and risk
+checkpoint for each model architecture. Do not use shell redirection to
+overwrite an earlier artifact.
 
 The regret target is finite-candidate regret:
 `simulator_cost(selected_by_model) - min(simulator_cost(candidate))`.
