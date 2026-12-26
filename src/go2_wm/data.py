@@ -49,7 +49,10 @@ def validate_episode(record: Mapping[str, object]) -> int:
             raise ValueError(f"{key} must contain one boolean per transition")
     if arrays["obs"].shape != arrays["next_obs"].shape:
         raise ValueError("obs and next_obs must have identical feature dimensions")
-    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps", "timestamps"):
+    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps", "timestamps",
+                "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
+                "next_ground_truth_joint_pos", "next_ground_truth_joint_vel", "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
+                "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w"):
         if key in record and len(_array(record[key], key)) != n:
             raise ValueError(f"{key} must have one row per transition ({n})")
     for key in ("rgb", "depth", "frame_timestamps"):
