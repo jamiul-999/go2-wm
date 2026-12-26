@@ -3,15 +3,24 @@
 This checklist separates software scaffolding from experiments actually run. Read RESEARCH_DESIGN.md first for hypotheses, regret definition and evaluation rules.
 
 ## Phase 1 — Go2 simulator and controller bring-up
-1. Set up and pin the official unitree_rl_mjlab checkout in a compatible Kaggle/runtime environment.
-2. Confirm Go2 task and dependencies from that pinned checkout.
-3. Obtain a documented locomotion checkpoint; record provenance and SHA-256. Do not assume one is included.
-4. Inspect exact observation/action dimensions, ordering, normalization, control frequency and command ranges.
-5. Build the adapter against the actual pinned API; do not invent mjlab methods.
-6. Run stand/walk/turn smoke tests and log transitions, including terminal observations before vector-environment auto-reset.
 
-**Deliverables:** pinned environment record, controller metadata, adapter and smoke-test rollout.
-**Exit gate:** repeatable Go2 rollouts and verified observation/action semantics. No dataset-scale generation.
+Implementation assets:
+- Kaggle notebook: `notebooks/01_go2_phase1_kaggle.ipynb`
+- Kaggle operator guide: `docs/KAGGLE_PHASE1.md`
+- Checkpoint-backed rollout recorder: `scripts/phase1_rollout.py`
+
+Execution:
+1. Run the Kaggle notebook with Internet enabled and a compatible CUDA GPU (prefer T4; current Warp/MuJoCo-Warp may not support older P100-class hardware).
+2. Clone and record the exact official `unitree_rl_mjlab` commit used for the experiment.
+3. Install the exact upstream-pinned dependencies and verify `pip check`.
+4. Confirm `Unitree-GO2-Flat` is registered.
+5. Train a Go2 flat-ground velocity policy using the upstream PPO configuration; preserve the checkpoint and training log. No pretrained checkpoint is assumed.
+6. Load the checkpoint using the task's registered runner and run a short rollout.
+7. Save observation groups, actions, rewards, terminal flags and a manifest. Disable auto-reset during this validation rollout so terminal observations are not replaced by a new episode's initial state.
+8. Inspect the numerical arrays and visual recording if offscreen EGL rendering is available.
+
+**Deliverables:** pinned environment record, training log, controller checkpoint, rollout NPZ/manifest and optional MP4.
+**Exit gate:** completed training, successful checkpoint load, finite aligned rollout data, and visually plausible standing/walking/turning behavior. If any item is unverified, Phase 1 remains in progress. No dataset-scale generation.
 
 ## Phase 2 — Simulator characterization and evidence-based validation
 1. Export robot, actuator, sensor, contact, terrain and task configuration.
