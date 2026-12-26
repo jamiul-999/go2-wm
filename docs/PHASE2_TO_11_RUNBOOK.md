@@ -238,7 +238,12 @@ First reconvert the simulator rollout NPZ files using the updated converter so t
 
 ```bash
 mapfile -t NPZS < <(find outputs/phase3_id outputs/phase3_ood_low_friction -name go2_rollout.npz -type f | sort)
-# Reuse the exact episode-ID construction from Phase 4; do not change IDs.
+IDS=()
+for f in "${NPZS[@]}"; do
+  if [[ "$f" == *phase3_ood_low_friction* ]]; then IDS+=("ood_$(basename "$(dirname "$f")")")
+  else IDS+=("id_$(basename "$(dirname "$f")")"); fi
+done
+mkdir -p outputs/phase11/raw
 go2wm-convert-rollouts --inputs "${NPZS[@]}" --output outputs/go2_episodes_phase11.h5 \
   --episode-ids "${IDS[@]}"
 
