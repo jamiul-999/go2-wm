@@ -54,12 +54,20 @@ def to_numpy_tree(tree):
 
 
 def _array(value: Any) -> np.ndarray:
-    """Convert a Torch/Warp/NumPy value to a detached CPU NumPy array."""
-    if isinstance(value, torch.Tensor):
-        return value.detach().cpu().numpy().copy()
-    if hasattr(value, "numpy"):
+    """Convert Torch/Warp/NumPy values, including wrapped CUDA tensors, to CPU."""
+    # Some mjlab/MuJoCo data accessors expose tensor-like wrappers rather than
+    # objects that pass isinstance(value, torch.Tensor). Prefer the tensor
+    # protocol before NumPy invokes __array__ on the CUDA-backed object.
+    detach = getattr(value, "detach", None)
+    if callable(detach):
+        value = detach()
+    cpu = getattr(value, "cpu", None)
+    if callable(cpu):
+        value = cpu()
+    numpy_method = getattr(value, "numpy", None)
+    if callable(numpy_method):
         try:
-            return np.asarray(value.numpy()).copy()
+            return np.asarray(numpy_method()).copy()
         except Exception:
             pass
     return np.asarray(value).copy()
