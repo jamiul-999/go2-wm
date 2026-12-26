@@ -234,14 +234,20 @@ This compares baseline model-MPC selection against a validation-tuned uncertaint
 
 The detailed dataset-specific protocol, schema, extraction, QC gates and claim boundaries are in [PHASE11_REAL_DATA_VALIDATION.md](PHASE11_REAL_DATA_VALIDATION.md). The primary candidate is the physical QuadSLAM Go2 dataset. It is not assumed to provide a verified high-level command stream, so its first evaluation is a matched 30-D state-only transfer diagnostic, not action-conditioned MPC validation.
 
-First reconvert the simulator rollout NPZ files using the updated converter so the HDF5 shard retains raw base pose, world velocity and joint states. If those arrays are absent from the NPZ, rerun only the numeric rollout recorder with the existing PPO checkpoint; do not retrain PPO. Then download one ROS1 bag and source the dataset's message package:
+First reconvert the simulator rollout NPZ files using the updated converter so the HDF5 shard retains raw base pose, world velocity and joint states. If those arrays are absent from the NPZ, rerun only the numeric rollout recorder with the existing PPO checkpoint; do not retrain PPO. Use the same episode IDs as the frozen split manifest and write a separate HDF5 shard. Then download one ROS1 bag and source the dataset's message package:
 
 ```bash
+mapfile -t NPZS < <(find outputs/phase3_id outputs/phase3_ood_low_friction -name go2_rollout.npz -type f | sort)
+# Reuse the exact episode-ID construction from Phase 4; do not change IDs.
+go2wm-convert-rollouts --inputs "${NPZS[@]}" --output outputs/go2_episodes_phase11.h5 \
+  --episode-ids "${IDS[@]}"
+
+sha256sum /data/QuadSLAM/Road00.bag > outputs/phase11/raw/road00.sha256
 python scripts/phase11_extract_quadslam_ros1.py --bag /data/QuadSLAM/Road00.bag \
   --output outputs/phase11/raw/road00_50hz.npz --topic /low_state --target-hz 50
 python scripts/phase11_import_real.py --npz outputs/phase11/raw/road00_50hz.npz \
   --episode-id quadslam_road00 --output outputs/phase11/quadslam_real.h5
-python -m go2_wm.phase11 prepare-sim --shard outputs/go2_episodes.h5 \
+python -m go2_wm.phase11 prepare-sim --shard outputs/go2_episodes_phase11.h5 \
   --output outputs/phase11/sim_shared_30d.h5
 python -m go2_wm.phase11 train-state --shard outputs/phase11/sim_shared_30d.h5 \
   --split outputs/splits.json --output checkpoints/phase11_state_only_30d.pt
