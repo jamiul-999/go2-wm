@@ -107,7 +107,7 @@ def train(shard, split_file, output, members=5, epochs=50, batch_size=1024,
     payload = {
         "format_version": 1, "models": models, "histories": histories,
         "input_dim": int(xtr.shape[1]), "target_dim": int(ytr.shape[1]),
-        "hidden_dim": hidden_dim, "obs_dim": int(_read_rows(shard, train_ids)[1].shape[1] - 1),
+        "hidden_dim": hidden_dim, "obs_dim": int(xtr.shape[1] - 3), "action_dim": 3,
         "x_mean": x_mean, "x_std": x_std, "y_mean": y_mean, "y_std": y_std,
         "split_manifest": manifest, "train_episode_ids": train_ids,
         "validation_episode_ids": val_ids, "bootstrap_episode_ids": bootstrap_ids, "seed": seed,
