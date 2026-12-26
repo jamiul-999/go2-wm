@@ -1,7 +1,7 @@
 import pytest
 
 from go2_wm.mjlab_adapter import _validate_domain_overrides
-from go2_wm.collect_cli import profile_overrides
+from go2_wm.collect_cli import profile_overrides, sensor_profile_overrides
 
 
 def test_domain_override_validation_accepts_physical_and_actuator_ranges():
@@ -37,3 +37,17 @@ def test_collection_profiles_expose_independent_ood_dynamics_families():
     assert actuator["actuator_effort_scale_range"] == [0.75, 0.75]
     assert friction["foot_friction_ranges"] == [0.15, 0.25]
     assert friction["actuator_kp_scale_range"] == [1.0, 1.0]
+
+
+
+def test_sensor_ood_profiles_are_separate_from_physics_randomization():
+    noise = sensor_profile_overrides("ood_sensor_noise")
+    delay = sensor_profile_overrides("ood_observation_delay")
+    dropout = sensor_profile_overrides("ood_joint_position_dropout")
+    assert noise["planner_gyro_noise_std"] > 0
+    assert noise["planner_joint_position_noise_std"] > 0
+    assert noise["planner_joint_velocity_noise_std"] > 0
+    assert delay["planner_observation_delay_steps"] == 3
+    assert dropout["planner_dropout_modalities"] == ("joint_position",)
+    assert profile_overrides("ood_sensor_noise") == profile_overrides("nominal")
+    assert profile_overrides("ood_observation_delay") == profile_overrides("nominal")

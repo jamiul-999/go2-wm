@@ -84,8 +84,8 @@ python $WM/scripts/phase4_collect_mjlab.py \
 ```
 
 The available profiles are `nominal`, `train_randomized`,
-`ood_low_friction`, `ood_com_shift`, `ood_mass_scale`, and
-`ood_actuator_shift`. The randomized training profile varies friction,
+`ood_low_friction`, `ood_com_shift`, `ood_mass_scale`, `ood_actuator_shift`,
+`ood_sensor_noise`, `ood_observation_delay`, and `ood_joint_position_dropout`. The randomized training profile varies friction,
 encoder bias, base COM, physically consistent body mass/inertia, and actuator
 PD gains/effort limits. The two additional OOD profiles isolate body
 mass/inertia scaling and actuator gain/effort shifts respectively. The first collection pass should
@@ -289,3 +289,35 @@ before interpreting its performance.
   pinned adapter in Kaggle; passing CI does not prove that integration.
 - Real-robot data, sim-to-real control, and deployment require a physical Go2
   and a separate safety protocol.
+
+
+## Planner sensor OOD and missing-modality ablations
+
+The low-level PPO controller continues to receive clean simulator observations.
+The optional corruption profiles affect only the 44-D high-level planner input.
+Their settings and source-observation timestamps are stored in HDF5 and carried
+into oracle replay, so the same measurement stream is replayed when evaluating
+candidate sequences.
+
+Use held-out episodes for each observation condition:
+
+```bash
+python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
+  --checkpoint "$POLICY" --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_sensor_noise --episodes 10 --steps 1000 --seed 94000
+
+python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
+  --checkpoint "$POLICY" --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_observation_delay --episodes 10 --steps 1000 --seed 95000
+
+python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" \
+  --checkpoint "$POLICY" --output "$SHARD" --manifest "$MANIFEST" \
+  --profile ood_joint_position_dropout --episodes 10 --steps 1000 --seed 96000
+```
+
+The noise profile adds Gaussian noise to planner base-angular-velocity,
+joint-position and joint-velocity groups. The delay profile uses three control
+steps of observation delay. The dropout profile zeroes the joint-position
+group. These controlled observation ablations are not hardware sensor-fault
+emulation. Use the corresponding profile in `go2wm-run-mpc` for paired
+closed-loop comparisons.

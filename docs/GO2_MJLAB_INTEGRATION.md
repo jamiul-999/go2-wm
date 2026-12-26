@@ -85,3 +85,17 @@ Use a fixed, verified locomotion controller during data generation. Do not use r
 ## Implemented randomization controls
 
 The pinned adapter uses the Mjlab 1.6.0 domain-randomization API. In addition to the task's friction, encoder-bias and COM events, it can add startup events for physically consistent body mass/inertia scaling (dr.pseudo_inertia) and actuator PD-gain/effort-limit scaling (dr.pd_gains, dr.effort_limits). The collection profiles separate nominal, randomized training, low-friction OOD, COM-shift OOD, mass-scale OOD and actuator-shift OOD conditions. These events are code-configured; the realized model-array values and locomotion stability still need to be checked on the target runtime. See the pinned Mjlab 1.6.0 domain-randomization API: https://mujocolab.github.io/mjlab/v1.6.0/source/randomization.html.
+
+
+## Planner observation corruption and sensor OOD
+
+The 44-D planner state can be passed through a deterministic corruption stream.
+It supports seeded Gaussian noise on base angular velocity, joint position and
+joint velocity; a configurable delay (0–100 control steps); and dropout of
+those three feature groups. The fixed PPO locomotion policy continues to use
+the clean Mjlab actor observation, so these profiles test high-level planner
+observation robustness rather than low-level policy sensor-fault tolerance.
+The stream stores source-observation timestamps, and the oracle adapter receives
+the recorded corruption settings for deterministic prefix replay. Unit tests
+cover reproducibility, group boundaries, delay timestamps and invalid inputs;
+a real Kaggle replay test is still required.
