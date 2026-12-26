@@ -64,6 +64,9 @@ def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
         for dataset_key, transition_key in optional_map.items():
             if transition_key in transition:
                 records[dataset_key].append(np.asarray(transition[transition_key]))
+        # Always retain the command passed to the adapter.
+        if len(records["high_level_commands"]) < len(records["obs"]):
+            records["high_level_commands"].append(np.asarray(transition.get("high_level_command", command)))
         obs = next_obs
         if transition["terminated"] or transition.get("truncated", False):
             break
