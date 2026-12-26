@@ -42,3 +42,21 @@ def test_episode_splits_are_disjoint_and_deterministic():
     assert validate_manifest(a)
     all_ids = sum(a["splits"].values(), [])
     assert sorted(all_ids) == sorted(ids)
+
+from go2_wm.data import write_episode, list_episodes, load_episodes
+from go2_wm.validation import validate_shard
+
+
+def test_hdf5_episode_roundtrip(tmp_path):
+    path = tmp_path / "tiny.h5"
+    write_episode(path, "episode-000", episode(5), {"seed": 9})
+    assert list_episodes(path) == ["episode-000"]
+    loaded = list(load_episodes(path))
+    assert len(loaded) == 1
+    eid, record, metadata = loaded[0]
+    assert eid == "episode-000"
+    assert record["obs"].shape == (5, 3)
+    assert metadata["seed"] == 9
+    report = validate_shard(path)
+    assert report["errors"] == []
+    assert report["transitions"] == 5
