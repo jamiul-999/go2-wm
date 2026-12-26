@@ -10,8 +10,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -e ".[dev]"
-      - run: python -m py_compile scripts/phase1_rollout.py
+      - run: python -m pip install -e ".[dev,model]"
+      - run: python -m compileall -q src/go2_wm scripts
+      - run: bash -n scripts/phase3_collect_pilot.sh
       - run: |
           python - <<'PY'
           import json
