@@ -70,7 +70,7 @@ Train an ensemble of Gaussian MLP dynamics models. Inputs are normalized `[obs_t
 
 Example:
 ```bash
-go2wm-split --shard outputs/pilot.h5 --output outputs/split.json --seed 2026
+go2wm-split --shard outputs/pilot.h5 --output outputs/split.json --seed 2026 --ood-ids ep_ood_001,ep_ood_002
 go2wm-train-ensemble --shard outputs/pilot.h5 --split outputs/split.json --output checkpoints/ensemble.pt --members 5 --epochs 50
 go2wm-evaluate-ensemble --shard outputs/pilot.h5 --checkpoint checkpoints/ensemble.pt --split test_id
 ```
