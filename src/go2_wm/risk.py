@@ -163,6 +163,7 @@ def _metrics(y, pred, prob):
 
 def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.90):
     """Fit on train episodes; choose epsilon and probability threshold on validation."""
+    explicit_epsilon_was_set = epsilon is not None
     if epsilon is not None and (not np.isfinite(epsilon) or epsilon < 0):
         raise ValueError("epsilon must be finite and non-negative")
     if not 0.0 < epsilon_quantile < 1.0:
