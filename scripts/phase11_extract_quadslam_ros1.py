@@ -31,6 +31,25 @@ def _quat_wxyz(value, order):
     return q if order == "wxyz" else q[[3, 0, 1, 2]]
 
 
+def _message_timestamp(msg, bag_stamp):
+    """Prefer QuadSLAM's added synchronized LowState.time field when readable."""
+    for name in ("time", "stamp"):
+        if not hasattr(msg, name):
+            continue
+        value = getattr(msg, name)
+        if hasattr(value, "to_sec"):
+            result = float(value.to_sec())
+        elif hasattr(value, "secs"):
+            result = float(value.secs) + float(getattr(value, "nsecs", 0)) * 1e-9
+        elif isinstance(value, (int, float, np.integer, np.floating)):
+            result = float(value)
+        else:
+            continue
+        if np.isfinite(result):
+            return result, f"LowState.{name}"
+    return float(bag_stamp.to_sec()), "ROS bag record timestamp"
+
+
 def _gravity_body(q):
     q = np.asarray(q, np.float64)
     norm = np.linalg.norm(q)
@@ -70,6 +89,7 @@ def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
     except ImportError as exc:
         raise RuntimeError("Run in a sourced ROS1 environment with rosbag installed") from exc
     ts, gyros, gravities, qpos, qvel = [], [], [], [], []
+    timestamp_sources = set()
     with rosbag.Bag(str(bag_path), "r") as bag:
         for _topic, msg, stamp in bag.read_messages(topics=[topic]):
             imu = _get(msg, "imu", "imu_state")
@@ -81,7 +101,9 @@ def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
             # Unitree Go2 SDK order: FR, FL, RR, RL; hip, thigh, calf.
             q = np.asarray([float(m.q) for m in motors[:12]], np.float32)
             dq = np.asarray([float(m.dq) for m in motors[:12]], np.float32)
-            ts.append(float(stamp.to_sec()))
+            sample_time, time_source = _message_timestamp(msg, stamp)
+            ts.append(sample_time)
+            timestamp_sources.add(time_source)
             gyros.append(gyro); gravities.append(_gravity_body(quat))
             qpos.append(q); qvel.append(dq)
     if len(ts) < 10:
@@ -104,7 +126,7 @@ def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
         "extractor": "phase11_extract_quadslam_ros1.py", "extractor_version": 1,
         "samples": len(ts), "target_hz": target_hz, "topic": topic,
         "joint_order": "FR_hip,FR_thigh,FR_calf,FL_hip,FL_thigh,FL_calf,RR_hip,RR_thigh,RR_calf,RL_hip,RL_thigh,RL_calf",
-        "timestamp_source": "ROS bag record timestamp", "quaternion_order": quaternion_order,
+        "timestamp_source": sorted(timestamp_sources), "quaternion_order": quaternion_order,
         "license_status": "Check current dataset repository license and citation terms before use."}
     Path(output).with_suffix(".json").write_text(json.dumps(manifest, indent=2))
     return {"bag": str(bag_path), "output": str(output), "manifest": str(Path(output).with_suffix(".json")),
