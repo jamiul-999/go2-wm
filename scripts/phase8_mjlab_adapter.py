@@ -5,7 +5,7 @@ Run inside the exact pinned unitree_rl_mjlab checkout used for the source rollou
 The adapter deliberately refuses replay when provenance or source-state alignment fails.
 """
 from __future__ import annotations
-import os,random,subprocess
+import os,random,subprocess,hashlib
 from pathlib import Path
 import numpy as np
 import torch
@@ -31,6 +31,10 @@ def _make(context):
     if want and got!=want:raise RuntimeError(f"Simulator revision mismatch: {got} != {want}")
     ckpt=Path(os.environ.get("GO2_POLICY_CHECKPOINT",context.get("controller_checkpoint",""))).expanduser()
     if not ckpt.is_file():raise FileNotFoundError(f"Go2 PPO checkpoint not found: {ckpt}")
+    expected=context.get("checkpoint_sha256")
+    if expected:
+        actual=hashlib.sha256(ckpt.read_bytes()).hexdigest()
+        if actual!=expected:raise RuntimeError(f"Controller checkpoint hash mismatch: {actual} != {expected}")
     seed=int(context["seed"])
     random.seed(seed);np.random.seed(seed);torch.manual_seed(seed)
     if torch.cuda.is_available():torch.cuda.manual_seed_all(seed)
