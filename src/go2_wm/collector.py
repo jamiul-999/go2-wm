@@ -87,3 +87,79 @@ def collect_and_write(adapter: Go2Adapter, shard_path, episode_id, command_sched
     records, metadata = collect_episode(adapter, episode_id, command_schedule, max_steps, seed)
     write_episode(shard_path, episode_id, records, metadata)
     return metadata
+
+
+def _manifest_json_default(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Cannot serialize manifest value of type {type(value).__name__}")
+
+
+def collect_batch(adapter_factory, episode_specs, shard_path, command_schedule_factory,
+                  max_steps, manifest_path=None, resume=True):
+    """Collect a resumable batch of complete episodes using caller-supplied adapters.
+
+    Each spec must contain a stable episode_id and may contain seed plus
+    arbitrary JSON-serializable provenance under metadata. The adapter factory
+    receives the complete spec, allowing per-episode domain randomization
+    without coupling this module to a version-sensitive Mjlab API.
+
+    Existing episode IDs are skipped when resume=True and rejected otherwise.
+    The HDF5 shard is the source of truth; the JSONL manifest is append-only.
+    """
+    from pathlib import Path
+    import json
+    import os
+    from .data import list_episodes
+
+    specs = list(episode_specs)
+    ids = [str(spec.get("episode_id", "")) for spec in specs]
+    if any(not episode_id for episode_id in ids):
+        raise ValueError("Every episode spec must provide a non-empty episode_id")
+    if len(ids) != len(set(ids)):
+        raise ValueError("episode_specs contains duplicate episode_id values")
+    if max_steps < 1:
+        raise ValueError("max_steps must be positive")
+
+    shard = Path(shard_path)
+    existing = set(list_episodes(shard)) if shard.exists() else set()
+    already_present = existing.intersection(ids)
+    if already_present and not resume:
+        raise ValueError(f"Episode IDs already exist in shard: {sorted(already_present)}")
+
+    manifest = Path(manifest_path) if manifest_path else shard.with_suffix(".manifest.jsonl")
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    written, skipped = [], []
+    for spec, episode_id in zip(specs, ids):
+        if episode_id in existing:
+            skipped.append(episode_id)
+            continue
+        seed = spec.get("seed")
+        adapter = adapter_factory(spec)
+        try:
+            schedule = command_schedule_factory(spec)
+            records, metadata = collect_episode(
+                adapter, episode_id, schedule, max_steps=max_steps, seed=seed
+            )
+        finally:
+            adapter.close()
+        metadata = dict(metadata)
+        metadata["collection_spec"] = dict(spec)
+        write_episode(shard, episode_id, records, metadata)
+        row = {"episode_id": episode_id, "seed": seed,
+               "transitions": int(len(records["obs"])), "shard": str(shard),
+               "metadata": metadata}
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(row, sort_keys=True, default=_manifest_json_default) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        existing.add(episode_id)
+        written.append(episode_id)
+
+    return {"shard": str(shard), "manifest": str(manifest),
+            "written_episode_ids": written,
+            "skipped_existing_episode_ids": skipped,
+            "episodes_written": len(written),
+            "episodes_skipped": len(skipped)}
