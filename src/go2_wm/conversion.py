@@ -40,6 +40,7 @@ def convert_one(npz_path, shard_path, episode_id=None):
               "seed":manifest.get("seed"),"task":manifest.get("task"),
               "simulator_git_commit":manifest.get("simulator_git_commit"),
               "checkpoint_sha256":manifest.get("checkpoint_sha256"),
+              "controller_checkpoint":manifest.get("checkpoint"),
               "control_dt_seconds":manifest.get("control_dt_seconds"),
               "control_frequency_hz":manifest.get("control_frequency_hz"),
               "domain_randomization_overrides":manifest.get("domain_randomization_overrides",{}),
