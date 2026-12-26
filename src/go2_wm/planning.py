@@ -260,7 +260,7 @@ def generate_decisions(
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("x", encoding="utf-8") as fp:
         for row in rows:
-            fp.write(json.dumps(row) + "\\n")
+            fp.write(json.dumps(row) + "\n")
     return {
         "output": str(out), "decisions": len(rows),
         "candidate_count": n_candidates, "horizon": horizon,

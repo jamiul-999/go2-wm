@@ -26,7 +26,7 @@ def main():
     p.add_argument("--controller-checkpoint",type=Path,required=True)
     p.add_argument("--planner",choices=["standard","risk_aware"],default="standard")
     p.add_argument("--risk-checkpoint",type=Path,default=None)
-    p.add_argument("--profile",choices=["nominal","train_randomized","ood_low_friction","ood_com_shift"],default="nominal")
+    p.add_argument("--profile",choices=["nominal","train_randomized","ood_low_friction","ood_com_shift","ood_mass_scale","ood_actuator_shift"],default="nominal")
     p.add_argument("--simulator-root",type=Path,default=Path.cwd())
     p.add_argument("--task",default="Unitree-GO2-Flat")
     p.add_argument("--episodes",type=int,default=5);p.add_argument("--max-steps",type=int,default=500)

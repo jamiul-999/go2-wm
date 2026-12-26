@@ -38,6 +38,7 @@ go2wm-collect-mjlab = "go2_wm.collect_cli:main"
 go2wm-matched-evaluation = "go2_wm.matched_evaluation:main"
 go2wm-run-mpc = "go2_wm.mpc_runner:main"
 go2wm-profile-dataset = "go2_wm.profiling:main"
+go2wm-merge-jsonl = "go2_wm.merge_jsonl:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
