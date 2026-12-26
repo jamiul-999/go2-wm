@@ -72,6 +72,7 @@ def main():
         render_mode="rgb_array" if args.render else None,
     )
     wrapped = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+    initial_obs, _ = env.reset(seed=args.seed)
     runner_cls = load_runner_cls(args.task) or MjlabOnPolicyRunner
     runner = runner_cls(wrapped, asdict(agent_cfg), device=device)
     runner.load(
@@ -82,7 +83,7 @@ def main():
     )
     policy = runner.get_inference_policy(device=device)
 
-    obs_td = wrapped.get_observations()
+    obs_td = TensorDict(initial_obs, batch_size=[1])
     obs_rows = []
     next_obs_rows = []
     actions = []
