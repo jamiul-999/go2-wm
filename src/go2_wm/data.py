@@ -9,7 +9,7 @@ import h5py
 import numpy as np
 
 REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
-OPTIONAL = ("ground_truth_obs", "rgb", "depth", "frame_timestamps", "sim_timestamps")
+OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps")
 
 
 def _array(value, name: str) -> np.ndarray:
