@@ -56,7 +56,7 @@ def train(shard,split_file,output,epochs=100,batch_size=1024,hidden=256,lr=1e-3,
     model.load_state_dict(best_state)
     payload={"format_version":1,"model_type":"deterministic_action_conditioned_mlp",
         "state_dict":model.state_dict(),"input_dim":xt.shape[1],"target_dim":yt.shape[1],
-        "obs_dim":xt.shape[1]-1-2,"action_dim":3,"hidden":hidden,
+        "obs_dim":xt.shape[1]-3,"action_dim":3,"target_schema":"state_delta_plus_scalar_reward","hidden":hidden,
         "x_mean":xm,"x_std":xs,"y_mean":ym,"y_std":ys,
         "train_episode_ids":split["splits"]["train"],"split_manifest":split,"seed":seed}
     Path(output).parent.mkdir(parents=True,exist_ok=True); torch.save(payload,output)
