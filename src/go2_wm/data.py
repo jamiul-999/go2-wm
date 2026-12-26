@@ -12,6 +12,14 @@ REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
 OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps")
 
 
+def _json_default(value):
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Cannot serialize metadata value of type {type(value).__name__}")
+
+
 def _array(value, name: str) -> np.ndarray:
     arr = np.asarray(value)
     if arr.dtype.kind in "fc" and not np.isfinite(arr).all():
@@ -66,7 +74,7 @@ def write_episode(shard_path: str | Path, episode_id: str, record: Mapping[str, 
             raise ValueError(f"Episode {episode_id!r} already exists in {path}")
         group = root.create_group(str(episode_id))
         group.attrs["num_transitions"] = n
-        group.attrs["metadata_json"] = json.dumps(dict(episode_metadata or {}), sort_keys=True)
+        group.attrs["metadata_json"] = json.dumps(dict(episode_metadata or {}), sort_keys=True, default=_json_default)
         for key in REQUIRED + OPTIONAL:
             if key not in record:
                 continue
