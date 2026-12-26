@@ -128,6 +128,9 @@ def score_candidates(predictor,obs,candidates):
     return order,scores,member_scores,margin
 
 def generate_decisions(shard,checkpoint,kind,output,split_file=None,split_name="test_id",n_candidates=128,horizon=10,stride=25,seed=2026):
+    out=Path(output)
+    if out.exists():
+        raise FileExistsError(f"Refusing to overwrite decision file: {out}")
     predictor=WorldModelPredictor(kind,checkpoint)
     if split_file:
         split=json.loads(Path(split_file).read_text()); ids=split["splits"][split_name]
@@ -162,8 +165,8 @@ def generate_decisions(shard,checkpoint,kind,output,split_file=None,split_name="
                         "initial_obs_scale":np.asarray(obs_scale).tolist(),
                         "control_dt_seconds":meta.get("control_dt_seconds")}}
                 rows.append(decision)
-    out=Path(output); out.parent.mkdir(parents=True,exist_ok=True)
-    with out.open("w") as fp:
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with out.open("x") as fp:
         for r in rows: fp.write(json.dumps(r)+"\n")
     return {"output":str(out),"decisions":len(rows),"candidate_count":n_candidates,"horizon":horizon}
 
@@ -179,6 +182,9 @@ def main_attach():
     p.add_argument("--allow-partial",action="store_true",
                    help="Explicitly allow missing oracle rows; complete labels are required by default.")
     a=p.parse_args()
+    out=Path(a.output)
+    if out.exists():
+        raise FileExistsError(f"Refusing to overwrite oracle-labeled decisions: {out}")
     decisions=[json.loads(line) for line in Path(a.decisions).read_text().splitlines() if line.strip()]
     oracle={}
     for line in Path(a.oracle).read_text().splitlines():
@@ -203,7 +209,8 @@ def main_attach():
         result=oracle.get(row["decision_id"])
         if result is not None:
             row["oracle"]=result; rows.append(row)
-    out=Path(a.output); out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text("".join(json.dumps(row)+"\n" for row in rows))
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with out.open("x") as stream:
+        stream.write("".join(json.dumps(row)+"\n" for row in rows))
     print(json.dumps({"output":str(out),"labeled_decisions":len(rows),
                       "missing_decisions":len(missing),"complete":not missing},indent=2))

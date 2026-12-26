@@ -98,5 +98,7 @@ def train_main():
 def evaluate_main():
     p=argparse.ArgumentParser(); p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
     p.add_argument("--split-name",default="test_id"); p.add_argument("--output",default="outputs/jepa_metrics.json")
-    a=p.parse_args(); r=evaluate(a.shard,a.checkpoint,a.split_name); q=Path(a.output); q.parent.mkdir(parents=True,exist_ok=True)
+    a=p.parse_args(); q=Path(a.output)
+    if q.exists(): raise FileExistsError(f"Refusing to overwrite evaluation report: {q}")
+    r=evaluate(a.shard,a.checkpoint,a.split_name); q.parent.mkdir(parents=True,exist_ok=True)
     q.write_text(json.dumps(r,indent=2)); print(json.dumps(r,indent=2))

@@ -1,20 +1,41 @@
-"""Episode-oriented HDF5 storage. Each episode is an atomic split unit."""
+"""Episode-oriented, interruption-safe HDF5 storage.
+
+Each complete episode is an atomic split unit. Writes first go to a private
+pending group and become visible only after all arrays and metadata are flushed.
+"""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from typing import Mapping
+import uuid
 
 import h5py
 import numpy as np
 
 REQUIRED = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
-OPTIONAL = ("ground_truth_obs", "high_level_commands", "low_level_actions", "rgb", "depth", "frame_timestamps", "sim_timestamps", "timestamps",
-            "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
-            "next_ground_truth_joint_pos", "next_ground_truth_joint_vel", "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
-            "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w",
-            "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps",
-            "contact_state", "contact_force", "contact_timestamps")
+OPTIONAL = (
+    "ground_truth_obs", "next_ground_truth_obs",
+    "high_level_commands", "low_level_actions", "policy_actions_raw",
+    "rgb", "depth", "frame_timestamps", "sim_timestamps", "next_sim_timestamps", "timestamps",
+    "ground_truth_joint_pos", "ground_truth_joint_vel",
+    "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
+    "next_ground_truth_joint_pos", "next_ground_truth_joint_vel",
+    "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
+    "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w",
+    "next_foot_found", "next_foot_force", "next_foot_site_pose_w", "next_foot_site_velocity_w",
+    "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps",
+    "contact_state", "contact_force", "contact_timestamps",
+)
+
+_TRANSITION_ALIGNED = tuple(
+    key for key in OPTIONAL
+    if key not in {
+        "rgb", "depth", "frame_timestamps", "imu_accel", "imu_gyro",
+        "imu_timestamps", "rgb_timestamps", "depth_timestamps",
+        "contact_state", "contact_force", "contact_timestamps",
+    }
+)
 
 
 def _json_default(value):
@@ -54,12 +75,10 @@ def validate_episode(record: Mapping[str, object]) -> int:
             raise ValueError(f"{key} must contain one boolean per transition")
     if arrays["obs"].shape != arrays["next_obs"].shape:
         raise ValueError("obs and next_obs must have identical feature dimensions")
-    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps", "timestamps",
-                "ground_truth_joint_pos", "ground_truth_joint_vel", "ground_truth_base_pose_w", "ground_truth_base_velocity_w",
-                "next_ground_truth_joint_pos", "next_ground_truth_joint_vel", "next_ground_truth_base_pose_w", "next_ground_truth_base_velocity_w",
-                "foot_found", "foot_force", "foot_site_pose_w", "foot_site_velocity_w"):
+    for key in _TRANSITION_ALIGNED:
         if key in record and len(_array(record[key], key)) != n:
             raise ValueError(f"{key} must have one row per transition ({n})")
+
     # Asynchronous modalities retain their native sample count and clock.
     stream_pairs = {
         "imu_accel": "imu_timestamps", "imu_gyro": "imu_timestamps",
@@ -81,60 +100,121 @@ def validate_episode(record: Mapping[str, object]) -> int:
             raise ValueError(f"{stream} has {len(values)} samples but {timestamp_key} has {len(timestamps)}")
         if len(timestamps) > 1 and np.any(np.diff(timestamps) <= 0):
             raise ValueError(f"{timestamp_key} must be strictly increasing")
-    for timestamp_key in ("imu_timestamps", "rgb_timestamps", "depth_timestamps", "contact_timestamps", "frame_timestamps"):
-        if timestamp_key in record and len(_array(record[timestamp_key], timestamp_key)) == 0:
-            raise ValueError(f"{timestamp_key} is present but empty")
+    for timestamp_key in (
+        "sim_timestamps", "next_sim_timestamps", "timestamps", "imu_timestamps",
+        "rgb_timestamps", "depth_timestamps", "contact_timestamps", "frame_timestamps",
+    ):
+        if timestamp_key in record:
+            timestamps = _array(record[timestamp_key], timestamp_key).reshape(-1)
+            if len(timestamps) == 0:
+                raise ValueError(f"{timestamp_key} is present but empty")
+            if len(timestamps) > 1 and np.any(np.diff(timestamps) <= 0):
+                raise ValueError(f"{timestamp_key} must be strictly increasing")
     for key in ("imu_accel", "imu_gyro", "contact_force"):
-        if key in record and (np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3):
+        if key in record and (
+            np.asarray(record[key]).ndim != 2 or np.asarray(record[key]).shape[1] != 3
+        ):
             raise ValueError(f"{key} must have shape [samples, 3]")
-    if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record and len(record["rgb"]) != len(record["frame_timestamps"]):
-        raise ValueError("rgb and frame_timestamps must have equal frame counts")
-    if "depth" in record and "frame_timestamps" in record and "depth_timestamps" not in record and len(record["depth"]) != len(record["frame_timestamps"]):
-        raise ValueError("depth and frame_timestamps must have equal frame counts")
+    if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record:
+        if len(record["frame_timestamps"]) != len(record["rgb"]):
+            raise ValueError("rgb and frame_timestamps must have equal frame counts")
+    if "depth" in record and "frame_timestamps" in record and "depth_timestamps" not in record:
+        if len(record["frame_timestamps"]) != len(record["depth"]):
+            raise ValueError("depth and frame_timestamps must have equal frame counts")
     return n
 
 
-def write_episode(shard_path: str | Path, episode_id: str, record: Mapping[str, object],
-                  episode_metadata: Mapping[str, object] | None = None) -> None:
-    """Write one complete episode. Existing episode IDs are rejected, never overwritten."""
+def _validate_episode_id(episode_id: str) -> str:
+    value = str(episode_id)
+    if not value or "/" in value or value.startswith("_pending_"):
+        raise ValueError("episode_id must be a non-empty HDF5 group name without '/'")
+    return value
+
+
+def write_episode(
+    shard_path: str | Path,
+    episode_id: str,
+    record: Mapping[str, object],
+    episode_metadata: Mapping[str, object] | None = None,
+) -> None:
+    """Atomically publish one complete episode; never replace a committed ID."""
+    episode_id = _validate_episode_id(episode_id)
     n = validate_episode(record)
     path = Path(shard_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    pending_id = f"_pending_{episode_id}"
     with h5py.File(path, "a") as h5:
         root = h5.require_group("episodes")
         if episode_id in root:
             raise ValueError(f"Episode {episode_id!r} already exists in {path}")
-        group = root.create_group(str(episode_id))
+        # A pending group is never a completed episode. A previous interrupted
+        # attempt with the same ID can safely be discarded and regenerated.
+        if pending_id in root:
+            del root[pending_id]
+            h5.flush()
+        group = root.create_group(pending_id)
         group.attrs["num_transitions"] = n
-        group.attrs["metadata_json"] = json.dumps(dict(episode_metadata or {}), sort_keys=True, default=_json_default)
-        for key in REQUIRED + OPTIONAL:
-            if key not in record:
-                continue
-            arr = _array(record[key], key)
-            compression = "gzip" if arr.ndim >= 1 and arr.size > 64 else None
-            group.create_dataset(key, data=arr, compression=compression, shuffle=bool(compression))
-        v11_fields = {"imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps", "depth_timestamps", "contact_state", "contact_force", "contact_timestamps"}
-        version = "1.1" if v11_fields.intersection(record) else "1.0"
-        previous = str(h5.attrs.get("schema_version", version))
-        h5.attrs["schema_version"] = "1.1" if "1.1" in (previous, version) else "1.0"
-        h5.attrs["episode_storage"] = "one group per complete episode"
+        group.attrs["commit_state"] = "pending"
+        group.attrs["episode_id"] = episode_id
+        try:
+            group.attrs["metadata_json"] = json.dumps(
+                dict(episode_metadata or {}), sort_keys=True, default=_json_default
+            )
+            for key in REQUIRED + OPTIONAL:
+                if key not in record:
+                    continue
+                arr = _array(record[key], key)
+                compression = "gzip" if arr.ndim >= 1 and arr.size > 64 else None
+                group.create_dataset(
+                    key, data=arr, compression=compression, shuffle=bool(compression)
+                )
+            v11_fields = {
+                "imu_accel", "imu_gyro", "imu_timestamps", "rgb_timestamps",
+                "depth_timestamps", "contact_state", "contact_force", "contact_timestamps",
+            }
+            version = "1.1" if v11_fields.intersection(record) else "1.0"
+            previous = str(h5.attrs.get("schema_version", version))
+            h5.attrs["schema_version"] = "1.1" if "1.1" in (previous, version) else "1.0"
+            group.attrs["commit_state"] = "complete"
+            h5.flush()
+            # HDF5 link move is the publication point: readers never see a partly
+            # populated group under the stable episode ID.
+            root.move(pending_id, episode_id)
+            h5.flush()
+        except Exception:
+            if pending_id in root:
+                del root[pending_id]
+                h5.flush()
+            raise
+        h5.attrs["episode_storage"] = "atomic staging group per complete episode"
 
 
 def list_episodes(shard_path: str | Path) -> list[str]:
     with h5py.File(shard_path, "r") as h5:
         if "episodes" not in h5:
             return []
-        return sorted(h5["episodes"].keys())
+        return sorted(
+            name for name, group in h5["episodes"].items()
+            if not name.startswith("_pending_")
+            and str(group.attrs.get("commit_state", "complete")) == "complete"
+        )
 
 
 def load_episodes(shard_path: str | Path, episode_ids: list[str] | None = None):
-    """Yield (episode_id, dict-of-arrays, metadata-dict) from a shard."""
+    """Yield (episode_id, dict-of-arrays, metadata-dict) for committed episodes."""
     with h5py.File(shard_path, "r") as h5:
         if "episodes" not in h5:
             return
-        ids = sorted(h5["episodes"].keys()) if episode_ids is None else episode_ids
+        ids = (
+            sorted(name for name in h5["episodes"] if not name.startswith("_pending_"))
+            if episode_ids is None else episode_ids
+        )
         for eid in ids:
+            if eid not in h5["episodes"] or eid.startswith("_pending_"):
+                raise KeyError(f"Episode {eid!r} is not a committed episode in {shard_path}")
             group = h5["episodes"][eid]
+            if str(group.attrs.get("commit_state", "complete")) != "complete":
+                raise ValueError(f"Episode {eid!r} is not committed")
             record = {key: group[key][...] for key in group.keys()}
             metadata = json.loads(group.attrs.get("metadata_json", "{}"))
             yield eid, record, metadata

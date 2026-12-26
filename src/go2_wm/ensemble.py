@@ -181,6 +181,8 @@ def evaluate_main():
     p.add_argument("--split", default="test_id"); p.add_argument("--output", default="outputs/ensemble_metrics.json")
     p.add_argument("--device", default=None)
     a = p.parse_args()
+    if Path(a.output).exists():
+        raise FileExistsError(f"Refusing to overwrite evaluation report: {a.output}")
     report = evaluate(a.shard, a.checkpoint, a.split, a.device)
     Path(a.output).parent.mkdir(parents=True, exist_ok=True)
     Path(a.output).write_text(json.dumps(report, indent=2))

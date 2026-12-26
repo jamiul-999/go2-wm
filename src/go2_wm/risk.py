@@ -222,6 +222,8 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
         "feature_policy": "Pre-decision candidate/model diagnostics and current observation only.",
     }
     out = Path(output)
+    if out.exists():
+        raise FileExistsError(f"Refusing to overwrite existing risk checkpoint: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, indent=2))
     return payload
@@ -274,6 +276,8 @@ def main():
     else:
         result = evaluate_risk(args.decisions, args.split, args.checkpoint, args.split_name)
         output = Path(args.output)
+        if output.exists():
+            raise FileExistsError(f"Refusing to overwrite existing risk report: {output}")
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))

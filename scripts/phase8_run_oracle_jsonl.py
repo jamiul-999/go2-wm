@@ -24,6 +24,12 @@ def run(decisions,output,start=0,stop=None,max_state_error=.05):
                 if x["decision_id"] in done:
                     raise ValueError(f"Duplicate decision_id in existing oracle output: {x['decision_id']}")
                 done[x["decision_id"]]=x
+    unknown_existing = sorted(set(done) - set(ids))
+    if unknown_existing:
+        raise ValueError(
+            "Existing oracle output contains decision IDs absent from the requested "
+            f"decision file: {unknown_existing[:10]}"
+        )
     with out.open("a") as f:
         for i in range(start,end):
             r=rows[i]; did=r["decision_id"]

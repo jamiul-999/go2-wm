@@ -1,0 +1,82 @@
+"""CLI for collecting episode shards using the exact pinned Unitree Go2 adapter."""
+from __future__ import annotations
+import argparse
+import json
+from pathlib import Path
+import numpy as np
+from .collector import collect_batch
+from .mjlab_adapter import PINNED_UNITREE_COMMIT, PinnedGo2MjlabAdapter, TWIST_HIGH, TWIST_LOW
+
+def profile_overrides(profile: str) -> dict:
+    fixed_com = {"0": [0.0, 0.0], "1": [0.0, 0.0], "2": [0.0, 0.0]}
+    if profile == "nominal":
+        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0], "base_com_ranges": fixed_com}
+    if profile == "train_randomized":
+        return {"foot_friction_ranges": [0.5, 1.5], "encoder_bias_range": [-0.015, 0.015],
+                "base_com_ranges": {"0": [-0.03, 0.03], "1": [-0.03, 0.03], "2": [-0.03, 0.03]}}
+    if profile == "ood_low_friction":
+        return {"foot_friction_ranges": [0.15, 0.25], "encoder_bias_range": [0.0, 0.0], "base_com_ranges": fixed_com}
+    if profile == "ood_com_shift":
+        return {"foot_friction_ranges": [1.0, 1.0], "encoder_bias_range": [0.0, 0.0],
+                "base_com_ranges": {"0": [0.05, 0.05], "1": [0.0, 0.0], "2": [0.0, 0.0]}}
+    raise ValueError(f"Unknown collection profile: {profile}")
+
+def command_schedule_factory(spec: dict, command_interval: int):
+    """Build deterministic piecewise-constant body-frame twist commands."""
+    rng = np.random.default_rng(int(spec["seed"]))
+    count = int(spec["max_steps"]) // command_interval + 2
+    commands = rng.uniform(TWIST_LOW, TWIST_HIGH, size=(count, 3))
+    for index in range(len(commands)):
+        if index % 5 == 0:
+            commands[index] = 0.0
+    commands = commands.astype(np.float32)
+    def schedule(step: int) -> np.ndarray:
+        return commands[min(step // command_interval, len(commands) - 1)].copy()
+    return schedule
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument("--simulator-root", type=Path, default=Path.cwd())
+    parser.add_argument("--task", default="Unitree-GO2-Flat")
+    parser.add_argument("--profile", choices=["nominal", "train_randomized", "ood_low_friction", "ood_com_shift"], default="train_randomized")
+    parser.add_argument("--episodes", type=int, default=100)
+    parser.add_argument("--steps", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--command-interval", type=int, default=50)
+    parser.add_argument("--checkpoint-sha256", default=None)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--no-resume", action="store_true")
+    args = parser.parse_args()
+    if args.episodes < 1 or args.steps < 1 or args.command_interval < 1:
+        parser.error("--episodes, --steps and --command-interval must be positive")
+    checkpoint = args.checkpoint.expanduser().resolve()
+    if not checkpoint.is_file():
+        parser.error(f"checkpoint does not exist: {checkpoint}")
+    simulator_root = args.simulator_root.expanduser().resolve()
+    overrides = profile_overrides(args.profile)
+    specs = []
+    for index in range(args.episodes):
+        seed = args.seed + index
+        episode_id = f"{args.profile}_{seed:010d}_{index:05d}"
+        specs.append({"episode_id": episode_id, "seed": seed, "profile": args.profile, "max_steps": args.steps,
+            "metadata": {"split_role": "ood" if args.profile.startswith("ood_") else "id",
+                         "randomization_profile": args.profile, "domain_randomization_overrides": overrides,
+                         "simulator_git_commit": PINNED_UNITREE_COMMIT, "controller_checkpoint": str(checkpoint)}})
+    def adapter_factory(spec):
+        return PinnedGo2MjlabAdapter(checkpoint=checkpoint, seed=int(spec["seed"]), task=args.task,
+            simulator_root=simulator_root, expected_simulator_commit=PINNED_UNITREE_COMMIT,
+            expected_checkpoint_sha256=args.checkpoint_sha256,
+            domain_randomization_overrides=overrides, device=args.device)
+    def schedule_factory(spec):
+        return command_schedule_factory(spec, args.command_interval)
+    result = collect_batch(adapter_factory, specs, args.output, schedule_factory,
+        max_steps=args.steps, manifest_path=args.manifest, resume=not args.no_resume)
+    result.update({"profile": args.profile, "episodes_requested": args.episodes, "steps_requested": args.steps,
+        "simulator_git_commit_required": PINNED_UNITREE_COMMIT, "output": str(args.output)})
+    print(json.dumps(result, indent=2))
+
+if __name__ == "__main__":
+    main()
