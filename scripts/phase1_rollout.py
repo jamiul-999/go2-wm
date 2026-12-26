@@ -215,7 +215,7 @@ def main():
         raise ValueError("--steps must be a positive integer")
     if not args.checkpoint.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint.resolve()}")
-    if (args.out / "go2_rollout.npz").exists() or (args.out / "rollout_manifest.json").exists():
+    if (args.out / "go2_rollout.npz").exists() or (args.out / "rollout_manifest.json").exists() or (args.out / "go2_rollout.mp4").exists():
         raise FileExistsError(
             f"Refusing to overwrite existing rollout artifacts in {args.out}. "
             "Choose a new output directory or explicitly archive the old run first."
