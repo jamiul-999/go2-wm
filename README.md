@@ -8,7 +8,7 @@ The main platform is the **Unitree Go2 quadruped** in the official [unitree_rl_m
 
 ## Research design and phases
 
-The repository now includes runnable code and a command-by-command [Phases 2–11 runbook](docs/PHASE2_TO_11_RUNBOOK.md). Code readiness is separate from experimental completion: simulation data collection, world-model training, counterfactual oracle evaluation and all reported results still need to be run and inspected.
+The repository now includes runnable code and a command-by-command [Phases 2–11 runbook](docs/PHASE2_TO_11_RUNBOOK.md). For the current Kaggle pilot, whose Phase 4A/4B/4C data and model work is already complete, use the dedicated [post-Phase-4 Kaggle hand-off](docs/POST_PHASE4_KAGGLE_HANDOFF.md) rather than restarting earlier phases. Code readiness is separate from experimental completion: simulation data collection, world-model training, counterfactual oracle evaluation and all reported results still need to be run and inspected.
 Read [the Phase 11 real-data validation protocol](docs/PHASE11_REAL_DATA_VALIDATION.md) for QuadSLAM acquisition, extraction, the shared 30-D feature schema and evaluation limits. Read [the research design](docs/RESEARCH_DESIGN.md) for hypotheses, regret definition, anti-leakage rules and metrics. Read [the revised phase plan](docs/PHASES_1_TO_5.md) for implementation steps and exit criteria.
 
 | Phase | Purpose |
