@@ -165,6 +165,28 @@ def _calibration_bins(y, prob, bins=10):
     return result
 
 
+def _best_f1_threshold(y, score):
+    """Select a one-dimensional baseline threshold using validation data only."""
+    y = np.asarray(y, dtype=int)
+    score = np.asarray(score, dtype=np.float64)
+    if y.ndim != 1 or score.shape != y.shape or not np.isfinite(score).all():
+        raise ValueError("threshold selection expects finite, same-shaped 1-D arrays")
+    candidates = np.unique(np.concatenate((score, [
+        np.nextafter(score.min(), -np.inf), np.nextafter(score.max(), np.inf)
+    ])))
+    best = (-1.0, float(candidates[-1]))
+    for threshold in candidates:
+        pred = score >= threshold
+        tp = int(np.sum((y == 1) & pred))
+        fp = int(np.sum((y == 0) & pred))
+        fn = int(np.sum((y == 1) & ~pred))
+        f1 = 2 * tp / max(2 * tp + fp + fn, 1)
+        candidate = (float(f1), float(threshold))
+        if candidate > best:
+            best = candidate
+    return best[1]
+
+
 def _metrics(y, pred, prob):
     tp = int(((y == 1) & (pred == 1)).sum())
     fp = int(((y == 0) & (pred == 1)).sum())
@@ -228,6 +250,22 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
         for threshold in thresholds
     ]
     _, probability_threshold = max(scored, key=lambda item: (item[0], item[1]))
+    uncertainty_score = xv[:, FEATURES.index("max_candidate_uncertainty")]
+    margin_risk_score = -xv[:, FEATURES.index("predicted_margin")]
+    baseline_thresholds = {
+        "uncertainty_only": float(_best_f1_threshold(yv, uncertainty_score)),
+        "decision_margin_only": float(_best_f1_threshold(yv, margin_risk_score)),
+    }
+    baseline_validation = {
+        "uncertainty_only": _metrics(
+            yv, (uncertainty_score >= baseline_thresholds["uncertainty_only"]).astype(int),
+            uncertainty_score,
+        ),
+        "decision_margin_only": _metrics(
+            yv, (margin_risk_score >= baseline_thresholds["decision_margin_only"]).astype(int),
+            margin_risk_score,
+        ),
+    }
     payload = {
         "model_type": "linear_logistic_predecision_regret",
         "feature_names": list(FEATURES),
@@ -236,6 +274,8 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
         "mean": mean.tolist(),
         "std": std.tolist(),
         "probability_threshold": float(probability_threshold),
+        "baseline_thresholds": baseline_thresholds,
+        "validation_baselines": baseline_validation,
         "regret_epsilon": float(epsilon),
         "epsilon_selection": (
             {"method": "validation_regret_quantile", "quantile": epsilon_quantile}
@@ -272,10 +312,28 @@ def evaluate_risk(decisions, split_file, checkpoint, split_name="test_id"):
     )
     threshold = float(payload["probability_threshold"])
     report = _metrics(y, (prob >= threshold).astype(int), prob)
+    baseline_thresholds = payload.get("baseline_thresholds", {})
+    baseline_reports = {}
+    if "uncertainty_only" in baseline_thresholds:
+        score = X[:, FEATURES.index("max_candidate_uncertainty")]
+        cutoff = float(baseline_thresholds["uncertainty_only"])
+        baseline_reports["uncertainty_only"] = {
+            "threshold": cutoff,
+            **_metrics(y, (score >= cutoff).astype(int), score),
+        }
+    if "decision_margin_only" in baseline_thresholds:
+        score = -X[:, FEATURES.index("predicted_margin")]
+        cutoff = float(baseline_thresholds["decision_margin_only"])
+        baseline_reports["decision_margin_only"] = {
+            "threshold": cutoff,
+            **_metrics(y, (score >= cutoff).astype(int), score),
+        }
     report.update({
         "split": split_name,
         "regret_epsilon": payload["regret_epsilon"],
         "threshold": threshold,
+        "decision_aware_model": dict(report),
+        "baselines": baseline_reports,
         "note": "Oracle outcomes construct labels only; no oracle costs, future outcomes, residuals or regret are model inputs.",
     })
     return report
