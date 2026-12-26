@@ -1,5 +1,7 @@
 # Go2 World-Model Reliability: Phases 2–11 Runbook
 
+This is the generic clean-run procedure. For the active pilot that has already completed rollout collection and notebook Phase 4A/4B/4C plus ensemble calibration, start with [POST_PHASE4_KAGGLE_HANDOFF.md](POST_PHASE4_KAGGLE_HANDOFF.md); do not replay the earlier steps below unless a specific artifact is missing.
+
 This runbook starts after the existing Phase 1 PPO checkpoint is saved. It **does not retrain PPO**. Keep the active Phase 1 Kaggle session running until it finishes; do not interrupt it to update the repository.
 
 ## What “complete” means here
