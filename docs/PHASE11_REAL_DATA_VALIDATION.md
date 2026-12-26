@@ -25,15 +25,17 @@ The dataset repository README links the ROS1 bag files. Download one sequence fi
 The extractor requires a sourced ROS1 Noetic environment with rosbag and the QuadSLAM unitree_legged_msgs message package built and available. It reads only /low_state. LiDAR and /sport_mode_state are not required for the first proprioceptive experiment. Bag record timestamps are used and samples are downsampled to 50 Hz to match the simulator's 0.02-second control interval.
 
 ~~~bash
-sha256sum /data/QuadSLAM/Road00.bag > outputs/phase11/raw/road00.sha256
-
+mkdir -p outputs/phase11/raw
+BAG_SHA256=$(sha256sum /data/QuadSLAM/Road00.bag | cut -d' ' -f1)
 python scripts/phase11_extract_quadslam_ros1.py \
   --bag /data/QuadSLAM/Road00.bag \
   --output outputs/phase11/raw/road00_50hz.npz \
-  --topic /low_state --target-hz 50 --quaternion-order wxyz
+  --topic /low_state --target-hz 50 --quaternion-order wxyz \
+  --bag-sha256 "$BAG_SHA256"
 
 python scripts/phase11_import_real.py \
   --npz outputs/phase11/raw/road00_50hz.npz \
+  --metadata outputs/phase11/raw/road00_50hz.json \
   --episode-id quadslam_road00 \
   --output outputs/phase11/quadslam_real.h5
 ~~~
