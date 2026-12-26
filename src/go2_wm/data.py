@@ -39,9 +39,18 @@ def validate_episode(record: Mapping[str, object]) -> int:
     for key in ("terminated", "truncated"):
         if arrays[key].reshape(n, -1).shape[1] != 1:
             raise ValueError(f"{key} must contain one boolean per transition")
-    for key in OPTIONAL:
+    if arrays["obs"].shape != arrays["next_obs"].shape:
+        raise ValueError("obs and next_obs must have identical feature dimensions")
+    for key in ("ground_truth_obs", "high_level_commands", "low_level_actions", "sim_timestamps"):
+        if key in record and len(_array(record[key], key)) != n:
+            raise ValueError(f"{key} must have one row per transition ({n})")
+    for key in ("rgb", "depth", "frame_timestamps"):
         if key in record and len(_array(record[key], key)) == 0:
-            raise ValueError(f"Optional field {key} is present but empty")
+            raise ValueError(f"{key} is present but empty")
+    if "rgb" in record and "frame_timestamps" in record and len(record["rgb"]) != len(record["frame_timestamps"]):
+        raise ValueError("rgb and frame_timestamps must have equal frame counts")
+    if "depth" in record and "frame_timestamps" in record and len(record["depth"]) != len(record["frame_timestamps"]):
+        raise ValueError("depth and frame_timestamps must have equal frame counts")
     return n
 
 
