@@ -108,6 +108,8 @@ def extract_bag(bag_path, output, topic="/low_state", target_hz=50.0,
             qpos.append(q); qvel.append(dq)
     if len(ts) < 10:
         raise ValueError(f"{bag_path}: too few /low_state messages")
+    if len(timestamp_sources) != 1:
+        raise ValueError(f"{bag_path}: mixed timestamp sources in one sequence: {sorted(timestamp_sources)}")
     ts = np.asarray(ts, np.float64)
     order = np.argsort(ts)
     ts = ts[order]
