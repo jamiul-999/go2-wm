@@ -326,14 +326,37 @@ def main():
     action_target_joint_names = list(action_term.target_names)
 
     joint_names = [joint.name for joint in robot.indexing.joints]
-    action_joint_indices = []
-    for name in action_target_joint_names:
-        if name not in joint_names:
-            env.close()
-            raise RuntimeError(
-                f"Action target joint {name!r} is not in entity joint order {joint_names}"
-            )
-        action_joint_indices.append(joint_names.index(name))
+    # Action config names may be unprefixed while Entity indexing uses
+    # names such as "robot/FL_hip_joint". Resolve by leaf name but preserve
+    # the action term's order exactly; fail closed on missing/ambiguous joints.
+    joint_ids_by_leaf: dict[str, list[int]] = {}
+    for joint_id, full_name in enumerate(joint_names):
+        leaf_name = full_name.rsplit("/", 1)[-1]
+        joint_ids_by_leaf.setdefault(leaf_name, []).append(joint_id)
+
+    missing_action_joints = [
+        name for name in action_target_joint_names
+        if name.rsplit("/", 1)[-1] not in joint_ids_by_leaf
+    ]
+    ambiguous_action_joints = {
+        name: joint_ids_by_leaf[name.rsplit("/", 1)[-1]]
+        for name in action_target_joint_names
+        if len(joint_ids_by_leaf.get(name.rsplit("/", 1)[-1], [])) > 1
+    }
+    if missing_action_joints or ambiguous_action_joints:
+        env.close()
+        raise RuntimeError(
+            "Could not uniquely resolve action target joints. "
+            f"Missing: {missing_action_joints}; ambiguous: {ambiguous_action_joints}; "
+            f"entity joint order: {joint_names}"
+        )
+    action_joint_indices = [
+        joint_ids_by_leaf[name.rsplit("/", 1)[-1]][0]
+        for name in action_target_joint_names
+    ]
+    resolved_action_target_joint_names = [
+        joint_names[index] for index in action_joint_indices
+    ]
 
     actuator_names = (
         [actuator.name for actuator in robot.indexing.actuators]
@@ -509,6 +532,7 @@ def main():
         "observation_groups": group_names,
         "joint_names_entity_order": joint_names,
         "action_target_joint_names": action_target_joint_names,
+        "action_target_joint_names_resolved": resolved_action_target_joint_names,
         "actuator_names": actuator_names,
         "foot_site_names_order": foot_site_names,
         "foot_site_names_resolved": resolved_foot_site_names,
