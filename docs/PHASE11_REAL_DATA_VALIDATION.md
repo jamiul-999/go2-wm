@@ -65,6 +65,15 @@ python -m go2_wm.phase11 train-state \
   --split outputs/splits.json \
   --output checkpoints/phase11_state_only_30d.pt \
   --epochs 100 --seed 2026
+
+python -m go2_wm.phase11 evaluate-sim \
+  --sim-shard outputs/phase11/sim_shared_30d.h5 --split outputs/splits.json \
+  --split-name test_id --checkpoint checkpoints/phase11_state_only_30d.pt \
+  --output outputs/phase11/sim_test_id.json
+python -m go2_wm.phase11 evaluate-sim \
+  --sim-shard outputs/phase11/sim_shared_30d.h5 --split outputs/splits.json \
+  --split-name test_ood --checkpoint checkpoints/phase11_state_only_30d.pt \
+  --output outputs/phase11/sim_test_ood.json
 ~~~
 
 This trains an action-marginalized state-only reference on the simulator. It is intentionally not the action-conditioned MLP, ensemble or JEPA model used in the main research question. It answers the narrower transfer question that the public physical data can support: how well do shared proprioceptive transitions learned in simulation predict observed physical Go2 transitions without a verified action input?
