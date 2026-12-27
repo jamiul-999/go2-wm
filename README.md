@@ -63,6 +63,60 @@ The scripts intentionally do not invent a Unitree mjlab Python API. The simulato
 
 The checkpoint-backed recorder preserves the pilot keys and now additionally saves raw simulator ground truth, foot contact sensor values, foot poses, high-level twist commands, raw/clipped policy actions, processed joint targets, actuator controls, episode/timestep IDs and provenance. See [the rollout schema](docs/ROLLOUT_SCHEMA.md). The CLI currently records one episode per invocation; it is not yet the dataset-scale multi-episode collector.
 
+## RGB-D JEPA and real Go2 camera evaluation
+
+The depth-only checkpoint remains supported by `visual_jepa`. The RGB-D path is a separate `rgbd_jepa` checkpoint that adds an RGB encoder and RGB/depth fusion while retaining the EMA target encoder, action-conditioned latent predictor, state/reward probes, and latent-only open-loop rollout. RGB and depth are aligned independently to the latest timestamp at or before each observation, then rejected if their selected timestamps exceed the configured synchronization tolerance. Depth is metric meters with an explicit validity mask; the model does not need pixel reconstruction.
+
+The current physical RGB-D source is [`nullPointerExcept1on/realworld_go2_task0`](https://huggingface.co/datasets/nullPointerExcept1on/realworld_go2_task0), a 50-episode, 10 FPS LeRobot dataset with RGB and depth cameras and an Apache-2.0 license. Its `action` field is recorded measured body velocity, not a command. Its 7-D task state is not the Go2 44-D planner observation or the Phase 11 30-D proprioceptive schema. The adapter preserves the measured velocity under its own name and does not synthesize either missing interface. Real-data evaluation reports only frozen RGB-D encoder feature-distribution comparisons against simulator test-ID/test-OOD frames; it does not report action-conditioned dynamics or real-world planning regret.
+
+### Kaggle commands
+
+Use a new run directory and a camera-enabled simulation shard/split. Existing outputs are never overwritten:
+
+~~~bash
+cd /kaggle/working/go2-wm
+python -m pip install -e ".[model]" --no-deps
+export SIM_SHARD=/kaggle/input/go2-rgbd/research_rgbd.h5
+export SPLIT=/kaggle/input/go2-rgbd/splits.json
+export RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+export OUT="/kaggle/working/go2wm_rgbd_${RUN_ID}"
+mkdir "$OUT"
+
+go2wm-train-rgbd-jepa --shard "$SIM_SHARD" --split "$SPLIT" \
+  --output "$OUT/rgbd_jepa.pt" --epochs 80 --batch-size 64 --latent 128 \
+  --seed 20261227 --sync-tolerance 0.051 --report "$OUT/train.json"
+go2wm-eval-rgbd-jepa --shard "$SIM_SHARD" --checkpoint "$OUT/rgbd_jepa.pt" \
+  --split-name test_id --output "$OUT/matched_test_id.json"
+~~~
+
+For the full matched report, add `--rgbd-jepa "$OUT/rgbd_jepa.pt"` to the existing `go2wm-matched-evaluation` command and provide the existing MLP, ensemble, and numeric JEPA checkpoints. For MPC candidate generation, use `go2wm-plan-decisions --shard "$SIM_SHARD" --checkpoint "$OUT/rgbd_jepa.pt" --model rgbd_jepa --split "$SPLIT" --split-name test_id --output "$OUT/decisions_test_id.jsonl" --candidate-generator cem`.
+
+For live CEM, run inside the pinned Mjlab checkout with a new output path:
+
+~~~bash
+go2wm-run-mpc --model rgbd_jepa --world-model "$OUT/rgbd_jepa.pt" \
+  --controller-checkpoint "$CHECKPOINT" --simulator-root "$UNITREE_MJLAB_DIR" \
+  --episodes 2 --max-steps 100 --output "$OUT/rgbd_cem_smoke.json"
+~~~
+
+Decode the public real dataset one episode at a time with a pinned LeRobot v3 compatible install. The exporter records the resolved dataset revision and source feature metadata. It writes decoded NPZ files and a provenance JSON; importing stores metric depth, camera times, source episode IDs, licenses, camera/depth metadata and input SHA-256 hashes:
+
+~~~bash
+go2wm-export-real-rgbd --repo-id nullPointerExcept1on/realworld_go2_task0 \
+  --output-dir "$OUT/decoded_real_rgbd"
+ARGS=()
+for f in "$OUT"/decoded_real_rgbd/episode_*.npz; do ARGS+=(--input "$f"); done
+go2wm-import-real-rgbd "${ARGS[@]}" \
+  --metadata "$OUT/decoded_real_rgbd/dataset_metadata.json" \
+  --output "$OUT/real_go2_rgbd.h5"
+go2wm-evaluate-real-rgbd --sim-shard "$SIM_SHARD" --split "$SPLIT" \
+  --real-shard "$OUT/real_go2_rgbd.h5" --checkpoint "$OUT/rgbd_jepa.pt" \
+  --output "$OUT/real_representation_distribution.json" \
+  --max-frames-per-episode 256
+~~~
+
+The first LeRobot decode/export pass, camera-enabled Mjlab collection, RGB-D JEPA training, and physical data evaluation still require execution in a compatible Kaggle runtime. See [the RGB-D Kaggle notebook](notebooks/02_rgbd_jepa_real_evaluation.ipynb) and [implementation status](docs/IMPLEMENTATION_STATUS.md).
+
 ## Dataset contract
 Each transition is action-conditioned and episode-aware:
 
@@ -90,3 +144,4 @@ Splits are by **whole episode**, never by randomly splitting adjacent timesteps.
 
 ## Reproducibility
 Record simulator commit, package versions, task ID, controller checkpoint hash, control/simulation frequency, seeds, domain-randomization ranges, camera settings, candidate-set definition, MPC horizon, dataset manifest and model configs. Never mix pilot/calibration episodes into final test splits.
+

@@ -24,7 +24,7 @@ def _json_default(value):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model",choices=["mlp","ensemble","jepa","visual_jepa"],required=True)
+    p.add_argument("--model",choices=["mlp","ensemble","jepa","visual_jepa","rgbd_jepa"],required=True)
     p.add_argument("--world-model",type=Path,required=True)
     p.add_argument("--controller-checkpoint",type=Path,required=True)
     p.add_argument("--planner",choices=["standard","risk_aware"],default="standard")
@@ -85,7 +85,8 @@ def main():
                 expected_simulator_commit=PINNED_UNITREE_COMMIT,
                 domain_randomization_overrides=overrides,device=a.device,
                 **sensor_profile_overrides(a.profile),
-                camera_depth=(a.model=="visual_jepa"),
+                camera_depth=(a.model in ("visual_jepa","rgbd_jepa")),
+                camera_rgb=(a.model=="rgbd_jepa"),
                 camera_width=64, camera_height=64, camera_interval=5,
                 rough_terrain=terrain_profile_enabled(a.profile),
                 push_disturbance=push_profile_enabled(a.profile))
@@ -123,3 +124,4 @@ def main():
     print(f"Saved: {out}")
 
 if __name__=="__main__":main()
+

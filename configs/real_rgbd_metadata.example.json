@@ -1,0 +1,22 @@
+{
+  "source_dataset": "nullPointerExcept1on/realworld_go2_task0",
+  "source_url": "https://huggingface.co/datasets/nullPointerExcept1on/realworld_go2_task0",
+  "source_revision": "<record the resolved Hugging Face dataset commit>",
+  "license": "apache-2.0",
+  "citation": "Dataset card currently lists [More Information Needed].",
+  "camera_metadata": {
+    "rgb_key": "observation.images.front",
+    "depth_key": "observation.images.front_depth",
+    "fps": 10,
+    "resolution": [480, 640],
+    "camera": "RealSense D435i"
+  },
+  "depth_encoding": {
+    "unit": "m",
+    "source_unit": "mm",
+    "decoder": "LeRobotDataset(depth_output_unit='m')",
+    "video_codec": "hevc, gray12le, documented lossless x265 settings"
+  },
+  "action_semantics": "Measured body velocity [vx, vy, vyaw], not a commanded action.",
+  "proprioception_available": false
+}

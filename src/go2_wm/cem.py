@@ -156,6 +156,31 @@ def _validate_adapter_transition(obs, transition):
         raise ValueError("adapter returned non-finite reward")
     return next_obs, reward
 
+
+def _initial_visual_context(predictor, sample, query_timestamp, current=None):
+    """Return latest causal visual latent, retaining an older valid sample."""
+    kind=getattr(predictor,"kind",None)
+    if kind not in ("visual_jepa","rgbd_jepa"):
+        return None,current
+    current_latent=(current[0] if isinstance(current,tuple) else current)
+    timestamp=sample.get("camera_timestamp")
+    if timestamp is None:
+        if current_latent is None: raise ValueError(f"{kind} MPC reset has no camera timestamped frame")
+        return current
+    timestamp=float(timestamp)
+    if timestamp>float(query_timestamp)+1e-9:
+        if current_latent is None: raise ValueError("MPC camera frame is later than the planner observation")
+        return current
+    if kind=="rgbd_jepa":
+        if "rgb_frame" not in sample or "depth_frame" not in sample:
+            if current_latent is None: raise ValueError("RGB-D JEPA MPC requires both RGB and depth camera capture")
+            return current
+        return predictor.encode_rgbd(sample["rgb_frame"],sample["depth_frame"],sample.get("depth_valid_frame")),timestamp
+    if "depth_frame" not in sample:
+        if current_latent is None: raise ValueError("Depth JEPA MPC requires camera capture; enable camera_depth")
+        return current
+    return predictor.encode_depth(sample["depth_frame"],sample.get("depth_valid_frame")),timestamp
+
 def run_closed_loop_cem(
     predictor, adapter, max_steps, horizon=12, population_size=256,
     elite_count=32, iterations=5, seed=2026,
@@ -166,10 +191,11 @@ def run_closed_loop_cem(
         raise ValueError("max_steps must be positive")
     reset = adapter.reset(seed=seed)
     obs = np.asarray(reset["obs"], dtype=np.float32)
-    depth = reset.get("depth_frame")
-    depth_valid = reset.get("depth_valid_frame")
-    if hasattr(predictor, "encode_depth") and depth is None:
-        raise ValueError("Depth JEPA MPC requires camera capture; enable camera_depth")
+    visual_context=None
+    visual_timestamp=None
+    if getattr(predictor,"kind",None) in ("visual_jepa","rgbd_jepa"):
+        visual_context,visual_timestamp=_initial_visual_context(
+            predictor,reset,reset.get("planner_observation_timestamp",reset.get("camera_timestamp",0.0)))
     warm_mean = None
     rows = []
     for step in range(max_steps):
@@ -177,8 +203,7 @@ def run_closed_loop_cem(
             predictor, obs, horizon=horizon, population_size=population_size,
             elite_count=elite_count, iterations=iterations, seed=seed + step,
             action_low=action_low, action_high=action_high, initial_mean=warm_mean,
-            initial_hidden=(predictor.encode_depth(depth, depth_valid)
-                            if hasattr(predictor, "encode_depth") else None),
+            initial_hidden=visual_context,
         )
         command = np.asarray(plan["action_sequence"][0], dtype=np.float32)
         transition = adapter.step(command)
@@ -191,13 +216,18 @@ def run_closed_loop_cem(
             "predicted_cost": plan["predicted_cost"],
             "predicted_uncertainty": plan["predicted_uncertainty"],
             "ranking_margin": plan["ranking_margin"],
+            "visual_context_timestamp": visual_timestamp,
             "cem_trace": plan["trace"],
         })
         seq = np.asarray(plan["action_sequence"], dtype=np.float32)
         warm_mean = np.concatenate((seq[1:], seq[-1:]), axis=0)
         obs = next_obs
-        if "depth_frame" in transition:
-            depth, depth_valid = transition["depth_frame"], transition.get("depth_valid_frame")
+        if getattr(predictor,"kind",None) in ("visual_jepa","rgbd_jepa"):
+            sample={key:transition[key] for key in ("rgb_frame","depth_frame","depth_valid_frame","camera_timestamp") if key in transition}
+            qtime=transition.get("next_planner_observation_timestamp",transition.get("planner_observation_timestamp",0.0))
+            updated=_initial_visual_context(predictor,sample,qtime,(visual_context,visual_timestamp))
+            if isinstance(updated,tuple): visual_context,visual_timestamp=updated
+            elif updated is not None: visual_context=updated
         if rows[-1]["terminated"] or rows[-1]["truncated"]:
             break
     return {
@@ -241,10 +271,11 @@ def run_closed_loop_risk_aware_cem(
         raise ValueError("risk_threshold must be in [0,1]")
     reset = adapter.reset(seed=seed)
     obs = np.asarray(reset["obs"], dtype=np.float32)
-    depth = reset.get("depth_frame")
-    depth_valid = reset.get("depth_valid_frame")
-    if hasattr(predictor, "encode_depth") and depth is None:
-        raise ValueError("Depth JEPA MPC requires camera capture; enable camera_depth")
+    visual_context=None
+    visual_timestamp=None
+    if getattr(predictor,"kind",None) in ("visual_jepa","rgbd_jepa"):
+        visual_context,visual_timestamp=_initial_visual_context(
+            predictor,reset,reset.get("planner_observation_timestamp",reset.get("camera_timestamp",0.0)))
     warm_mean = warm_std = None
     rows = []
     for step in range(max_steps):
@@ -254,8 +285,7 @@ def run_closed_loop_risk_aware_cem(
             elite_count=elite_count, iterations=iterations, seed=step_seed,
             action_low=action_low, action_high=action_high,
             initial_mean=warm_mean, initial_std=warm_std,
-            initial_hidden=(predictor.encode_depth(depth, depth_valid)
-                            if hasattr(predictor, "encode_depth") else None),
+            initial_hidden=visual_context,
         )
         risk_row = {
             "obs": obs.tolist(),
@@ -274,8 +304,7 @@ def run_closed_loop_risk_aware_cem(
                 action_high=action_high, initial_mean=baseline["final_mean"],
                 initial_std=baseline["final_std"],
                 uncertainty_penalty=uncertainty_penalty,
-                initial_hidden=(predictor.encode_depth(depth, depth_valid)
-                                if hasattr(predictor, "encode_depth") else None),
+                initial_hidden=visual_context,
             )
         command = np.asarray(chosen["action_sequence"][0], dtype=np.float32)
         transition = adapter.step(command)
@@ -286,6 +315,7 @@ def run_closed_loop_risk_aware_cem(
             "terminated": bool(transition.get("terminated", False)),
             "truncated": bool(transition.get("truncated", False)),
             "risk_probability": probability, "risk_threshold": threshold,
+            "visual_context_timestamp": visual_timestamp,
             "intervened": bool(intervened),
             "baseline_predicted_cost": baseline["predicted_cost"],
             "chosen_predicted_cost": chosen["predicted_cost"],
@@ -298,8 +328,12 @@ def run_closed_loop_risk_aware_cem(
         warm_mean = np.concatenate((seq[1:], seq[-1:]), axis=0)
         warm_std = np.asarray(chosen["final_std"], dtype=np.float32)
         obs = next_obs
-        if "depth_frame" in transition:
-            depth, depth_valid = transition["depth_frame"], transition.get("depth_valid_frame")
+        if getattr(predictor,"kind",None) in ("visual_jepa","rgbd_jepa"):
+            sample={key:transition[key] for key in ("rgb_frame","depth_frame","depth_valid_frame","camera_timestamp") if key in transition}
+            qtime=transition.get("next_planner_observation_timestamp",transition.get("planner_observation_timestamp",0.0))
+            updated=_initial_visual_context(predictor,sample,qtime,(visual_context,visual_timestamp))
+            if isinstance(updated,tuple): visual_context,visual_timestamp=updated
+            elif updated is not None: visual_context=updated
         if rows[-1]["terminated"] or rows[-1]["truncated"]:
             break
     return {
@@ -313,3 +347,4 @@ def run_closed_loop_risk_aware_cem(
         "uncertainty_penalty": float(uncertainty_penalty),
         "transitions": rows,
     }
+

@@ -1,6 +1,6 @@
 # Implementation status and evidence
 
-**Branch:** `codex/research-proposal-alignment`  
+**Branch:** `codex/rgbd-jepa-real-evaluation` (based on `codex/research-proposal-alignment`)  
 **Audit date:** 2026-12-27  
 **Simulator contract:** Unitree checkout commit `9a8e1313c762e7f21ca9543950c8323a7d24e230`  
 **Evidence boundary:** Repository source and prior user-provided Kaggle logs. The changes in this revision have not yet been executed inside the user's Kaggle runtime. CI status must be read from the commit's GitHub Actions result; a green unit-test workflow is not Mjlab integration evidence.
@@ -27,6 +27,10 @@ The collector implementation in the latest branch revision is the resumable adap
 | Closed-loop runner | CLI to run standard or risk-aware CEM through the pinned simulator adapter, with hashed model/controller provenance and immutable output files. | Run on Kaggle, compare paired seeds, and inspect simulator stability. |
 | Candidate generation | Offline decision generation now defaults to final-population CEM candidates; uniform random candidates remain an explicit diagnostic option. Oracle replay evaluates the exact candidate population used to define finite-set regret. | Regenerate versioned decision files; old pilot random candidate files remain unchanged. |
 | Depth JEPA | Separate action-conditioned depth JEPA encoder/fusion/predictor/physical-state decoder; causal asynchronous frame alignment; latent rollout integrated with CEM/MPC; matched evaluation supports optional visual checkpoint. MC-dropout provides an uncalibrated predictive-spread proxy for risk-aware planning. | Requires depth-enabled collection, visual JEPA training, calibration and a live simulator test. No trained depth JEPA checkpoint is claimed. |
+| RGB-D JEPA | Added RGB and metric-depth/validity encoders with camera-time causal selection and configurable synchronization tolerance. Preserves EMA target encoding, action-conditioned latent prediction, state/reward probes, latent-only rollout, and separate `rgbd_jepa` checkpoint type. Existing depth-only checkpoint loading remains on the unchanged `visual_jepa` path. | Code implemented; synthetic unit tests added. CI has not yet run. No camera-enabled Mjlab, GPU training, or experiment result is claimed. |
+| RGB-D planner and matched evaluation | New `rgbd_jepa` predictor encodes current RGB-D context and reuses CEM/MPC latent prediction; existing matched evaluator accepts the checkpoint and uses identical simulator episodes/actions. | Code implemented; synthetic CEM and matched fixtures added. No live Mjlab inference is integration-tested. |
+| Real RGB-D import | LeRobot v3 exporter for `nullPointerExcept1on/realworld_go2_task0` writes one predecoded RGB-D NPZ per physical episode; separate HDF5 importer preserves source IDs, timestamps, camera/depth metadata, licenses, provenance, SHA-256 values and measured-velocity semantics. It does not construct `obs` or command `actions`. | Code implemented; synthetic importer/evaluator tests added. Hugging Face video decoding and the dataset itself have not been run in Kaggle. |
+| Real RGB-D representation comparison | Frozen RGB-D encoder is applied to matched simulation test-ID/test-OOD and physical image frames using common preprocessing. Reports feature mean/std distances and RBF MMD, source metadata and hashes separately from action-conditioned model metrics. | Code implemented; synthetic fixtures added. No real-data representation result is claimed. |
 | Storage profiler | HDF5 bytes by modality, transition/episode counts, frame shapes, profile/role counts, and linear storage extrapolation to target episode/step counts. | It is a storage estimate only; collection throughput must be measured empirically. |
 | Artifact preservation | Model checkpoints, evaluation reports, candidate files, split manifests, MPC reports, and oracle attachments refuse overwrite. Oracle JSONL remains append/resume by unique decision ID. | Use new versioned paths for each run. |
 
@@ -50,6 +54,42 @@ These pilot assets are not replaced by the new research shard.
 5. **Risk calibration:** The pre-decision classifier is a compact logistic baseline. Its probability threshold and regret tolerance are validation-selected; probabilities are not guaranteed calibrated under a shifted runtime candidate distribution.
 6. **OOD scope:** Code now covers friction, COM, all-body mass/inertia scaling, actuator PD/effort variation, planner observation noise/delay, joint-position/base-angular-velocity dropout, generated rough terrain, and interval body-velocity pushes. All new conditions still need Kaggle execution and paired evaluation.
 7. **Hardware:** Physical Go2 collection, real-world counterfactual regret, sim-to-real validation, and hardware deployment are unavailable until a robot and safety protocol exist.
+8. **Real RGB-D action semantics:** The public `realworld_go2_task0` dataset describes its `action` as measured body velocity from a remote-controlled recording, not synchronized command input. The 7-D state is not the 44-D simulator actor observation or 30-D Phase 11 feature schema. The RGB-D adapter keeps measured velocity separate and the new real evaluation is representation-only.
+9. **Real RGB-D decoding:** The exporter uses LeRobot's video reader and records the resolved dataset revision and metadata. The output NPZ/HDF5 pipeline is unit-testable without downloading the dataset, but decoding the public videos still needs a Kaggle run with compatible LeRobot/FFmpeg dependencies.
+10. **RGB-D preprocessing:** RGB values are converted to `[0,1]`; depth is expected in meters and clamped to the configured 5 m model range. Camera intrinsics, color-space calibration and cross-camera extrinsic correction are not estimated. The real comparison is a feature-distribution diagnostic, not physical accuracy or task-transfer evidence.
+
+## Extension verification labels
+
+| Capability | Status |
+|---|---|
+| RGB-D model, CLI, causal synchronization, separate checkpoint type, and CEM/matched integration | Implemented in source |
+| RGB-D synthetic HDF5 fixtures, legacy depth-checkpoint loading test, CEM predictor test, and real representation test | Tests added; local execution is blocked because this workspace lacks Torch, h5py, pytest and Ruff and cannot resolve PyPI. Not simulator integration-tested. |
+| Mjlab camera collection and RGB-D CEM execution | Not integration-tested |
+| GPU JEPA training, public real-data video decode, and representation comparison on physical records | Not experimentally validated |
+| Real-world action-conditioned dynamics/planning/regret | Not supported by this dataset and not claimed |
+
+The added tests use synthetic arrays and HDF5 only. They do not count as empirical Go2 results.
+
+## RGB-D Kaggle commands
+
+Start from the existing pinned Kaggle environment and camera-enabled research shard. Keep all outputs in a new run directory:
+
+~~~bash
+cd /kaggle/working/go2-wm
+python -m pip install -e ".[model]" --no-deps
+export SIM_SHARD=/kaggle/input/go2-rgbd/research_rgbd.h5
+export SPLIT=/kaggle/input/go2-rgbd/splits.json
+export RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+export OUT="/kaggle/working/go2wm_rgbd_${RUN_ID}"
+mkdir "$OUT"
+go2wm-train-rgbd-jepa --shard "$SIM_SHARD" --split "$SPLIT" \
+  --output "$OUT/rgbd_jepa.pt" --epochs 80 --batch-size 64 --latent 128 \
+  --seed 20261227 --sync-tolerance 0.051 --report "$OUT/train.json"
+go2wm-eval-rgbd-jepa --shard "$SIM_SHARD" --checkpoint "$OUT/rgbd_jepa.pt" \
+  --split-name test_id --output "$OUT/matched_test_id.json"
+~~~
+
+The full matched report additionally takes existing `--mlp`, `--ensemble` and `--jepa` checkpoints plus `--rgbd-jepa "$OUT/rgbd_jepa.pt"`. For real RGB-D, first run `go2wm-export-real-rgbd --repo-id nullPointerExcept1on/realworld_go2_task0 --output-dir "$OUT/decoded_real_rgbd"`, then pass every emitted `episode_*.npz` via repeated `--input` arguments to `go2wm-import-real-rgbd`, and run `go2wm-evaluate-real-rgbd --sim-shard "$SIM_SHARD" --split "$SPLIT" --real-shard "$OUT/real_go2_rgbd.h5" --checkpoint "$OUT/rgbd_jepa.pt" --output "$OUT/real_representation_distribution.json"`. Full commands and the optional existing-baseline matched invocation are in the README and notebook.
 
 ## Immediate Kaggle validation and experiment sequence
 
@@ -67,3 +107,4 @@ These pilot assets are not replaced by the new research shard.
 ## What this repository revision does not claim
 
 No 500–1,000 episode research dataset has yet been generated. No new GPU training, full oracle sweep, full CEM experiment, camera capture, visual JEPA training, real Go2 run, or sim-to-real result is claimed. The branch has passing CI, but Kaggle simulator integration remains pending. Those require executing the new pipeline in the pinned Kaggle environment and recording its outputs.
+

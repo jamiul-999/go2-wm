@@ -15,6 +15,7 @@ import h5py
 import numpy as np
 
 from .planning import WorldModelPredictor
+from .visual_jepa import _aligned_rgbd_indices, _rgb_image
 from .splits import validate_manifest
 
 FEATURE_GROUPS = {
@@ -58,6 +59,8 @@ def _load_split(shard, split_file, split_name, require_visual=False):
                    "actions": actions, "rewards": rewards}
             if require_visual:
                 required = ("depth", "depth_timestamps")
+                rgbd = require_visual == "rgbd_jepa"
+                if rgbd: required += ("rgb", "rgb_timestamps")
                 missing = [key for key in required if key not in g]
                 if missing:
                     raise ValueError(f"{eid}: visual matched evaluation requires {missing}")
@@ -90,6 +93,14 @@ def _load_split(shard, split_file, split_name, require_visual=False):
                             "depth_timestamps": frame_times,
                             "observation_timestamps": obs_times,
                             "depth_indices": indices.astype(np.int64)})
+                if rgbd:
+                    rgb = _rgb_image(g["rgb"])
+                    rgb_times = np.asarray(g["rgb_timestamps"], dtype=np.float64)
+                    if len(rgb) != len(rgb_times) or not np.isfinite(rgb_times).all() or np.any(np.diff(rgb_times) <= 0):
+                        raise ValueError(f"{eid}: invalid RGB stream timestamps")
+                    ri, di = _aligned_rgbd_indices(rgb_times, frame_times, obs_times, eid)
+                    row.update({"rgb": rgb, "rgb_timestamps": rgb_times,
+                                "rgb_indices": ri, "depth_indices": di})
             rows.append(row)
     return manifest, rows
 
@@ -122,7 +133,8 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
         raise ValueError("At least one model checkpoint is required")
     manifest, episodes = _load_split(
         shard, split_file, split_name,
-        require_visual="visual_jepa" in checkpoints,
+        require_visual=("rgbd_jepa" if "rgbd_jepa" in checkpoints else
+                        "visual_jepa" if "visual_jepa" in checkpoints else False),
     )
     models = {
         kind: WorldModelPredictor(kind, path, device=device)
@@ -131,7 +143,7 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
     reports = {}
     total_transitions = sum(len(row["obs"]) for row in episodes)
     for kind, predictor in models.items():
-        visual = kind == "visual_jepa"
+        visual = kind in ("visual_jepa", "rgbd_jepa")
         one_state, one_reward, uncertainty = [], [], []
         multi_state = {int(h): [] for h in horizons}
         multi_reward = {int(h): [] for h in horizons}
@@ -139,7 +151,7 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
             eid = row["episode_id"]
             obs, actions = row["obs"], row["actions"]
             nxt, rewards = row["next_obs"], row["rewards"]
-            if visual:
+            if kind == "visual_jepa":
                 depth, valid = row["depth"], row["depth_valid"]
                 indices = row["depth_indices"]
                 current_depth = depth[indices]
@@ -148,6 +160,12 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
                 delta, pred_reward, pred_unc, _ = predictor.predict_with_hidden(
                     obs, actions, hidden
                 )
+            elif kind == "rgbd_jepa":
+                depth, valid = row["depth"], row["depth_valid"]
+                rgb=row["rgb"]
+                ri,di=row["rgb_indices"],row["depth_indices"]
+                hidden=predictor.encode_rgbd_batch(rgb[ri],depth[di],valid[di])
+                delta,pred_reward,pred_unc,_=predictor.predict_with_hidden(obs,actions,hidden)
             else:
                 delta, pred_reward, pred_unc = predictor.predict(obs, actions)
             delta = np.asarray(delta, np.float32).reshape(len(obs), 44)
@@ -160,7 +178,7 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
                 last_start = len(obs) - horizon
                 for start in range(0, last_start + 1, rollout_stride):
                     state = obs[start].copy()
-                    if visual:
+                    if kind == "visual_jepa":
                         hidden0 = predictor.encode_depth(
                             depth[indices[start]], valid[indices[start]]
                         )
@@ -168,6 +186,10 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
                             predictor, state, actions[start:start+horizon],
                             hidden0, horizon,
                         )
+                    elif kind == "rgbd_jepa":
+                        hidden0=predictor.encode_rgbd(rgb[ri[start]],depth[di[start]],valid[di[start]])
+                        state_pred,return_pred=_rollout_visual(
+                            predictor,state,actions[start:start+horizon],hidden0,horizon)
                     else:
                         state_pred, return_pred = _rollout_proprio(
                             predictor, state, actions[start:start+horizon], horizon,
@@ -201,8 +223,15 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
         "split": split_name, "episodes": len(episodes),
         "transitions": total_transitions,
         "episode_ids": [row["episode_id"] for row in episodes],
+        "input_sha256": {"simulation_shard": _sha256(shard),
+                         "split_manifest": _sha256(split_file)},
         "model_checkpoint_sha256": {
             kind: _sha256(path) for kind, path in checkpoints.items()
+        },
+        "visual_preprocessing": {
+            kind: getattr(predictor,"p",{}).get("preprocessing")
+            for kind, predictor in models.items()
+            if kind in ("visual_jepa", "rgbd_jepa")
         },
         "models": reports,
         "protocol": {
@@ -212,7 +241,7 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
             "high_level_action_dim": 3,
             "state_feature_groups": FEATURE_GROUPS,
             "rollout_window_stride": rollout_stride,
-            "visual_alignment": "Latest depth frame with timestamp <= planner observation timestamp",
+            "visual_alignment": "Latest causal frame for each camera; RGB/depth pairing must satisfy checkpoint synchronization tolerance",
             "visual_rollout": "Only the initial image-derived latent is provided; subsequent latent states are model-predicted.",
             "multi_step_scope": "Open-loop autoregressive rollout under the logged command sequence.",
             "not_claimed": "No closed-loop MPC comparison or simulator counterfactual evaluation.",
@@ -230,6 +259,8 @@ def main():
     parser.add_argument("--jepa", required=True)
     parser.add_argument("--visual-jepa", default=None,
                         help="Optional depth-conditioned visual JEPA checkpoint; requires depth data.")
+    parser.add_argument("--rgbd-jepa", default=None,
+                        help="Optional RGB + metric-depth JEPA checkpoint; requires synchronized RGB-D data.")
     parser.add_argument("--output", required=True)
     parser.add_argument("--device", default=None)
     parser.add_argument("--rollout-stride", type=int, default=25)
@@ -240,6 +271,8 @@ def main():
     checkpoints = {"mlp": args.mlp, "ensemble": args.ensemble, "jepa": args.jepa}
     if args.visual_jepa:
         checkpoints["visual_jepa"] = args.visual_jepa
+    if args.rgbd_jepa:
+        checkpoints["rgbd_jepa"] = args.rgbd_jepa
     result = evaluate_matched(
         args.shard, args.split, checkpoints, args.split_name,
         device=args.device, rollout_stride=args.rollout_stride,
@@ -251,3 +284,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

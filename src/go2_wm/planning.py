@@ -11,8 +11,8 @@ from .jepa import Encoder,Predictor,Decoder
 
 def validate_planning_checkpoint(kind, payload):
     """Fail closed unless a checkpoint matches the simulator-oracle planning contract."""
-    if kind not in ("mlp", "ensemble", "jepa", "visual_jepa"):
-        raise ValueError("kind must be mlp, ensemble or jepa")
+    if kind not in ("mlp", "ensemble", "jepa", "visual_jepa", "rgbd_jepa"):
+        raise ValueError("kind must be mlp, ensemble, jepa, visual_jepa or rgbd_jepa")
     obs_dim = int(payload.get("obs_dim", -1))
     action_dim = int(payload.get("action_dim", -1))
     if obs_dim != 44:
@@ -50,6 +50,13 @@ def validate_planning_checkpoint(kind, payload):
                               ("action_mean", action_dim), ("action_std", action_dim)):
             if np.asarray(payload.get(key, [])).shape != (expected,):
                 raise ValueError(f"Visual JEPA checkpoint {key} must have shape ({expected},).")
+    elif kind == "rgbd_jepa":
+        if payload.get("model_type") != "rgbd_action_conditioned_jepa":
+            raise ValueError("rgbd_jepa requires an rgbd_action_conditioned_jepa checkpoint")
+        for key, expected in (("obs_mean", obs_dim), ("obs_std", obs_dim),
+                              ("action_mean", action_dim), ("action_std", action_dim)):
+            if np.asarray(payload.get(key, [])).shape != (expected,):
+                raise ValueError(f"RGB-D JEPA checkpoint {key} must have shape ({expected},).")
     else:
         for key in ("obs_mean", "obs_std"):
             if np.asarray(payload.get(key, [])).shape != (obs_dim,):
@@ -78,22 +85,23 @@ class WorldModelPredictor:
             self.predictor=Predictor(p["latent_dim"],p["action_dim"]).to(self.device); self.predictor.load_state_dict(p["predictor"])
             self.decoder=Decoder(p["latent_dim"],p["obs_dim"]).to(self.device); self.decoder.load_state_dict(p["decoder"])
             self.encoder.eval(); self.predictor.eval(); self.decoder.eval()
-        elif kind=="visual_jepa":
-            from .visual_jepa import DepthEncoder, FusionEncoder, ActionPredictor, StateDecoder
+        elif kind in ("visual_jepa","rgbd_jepa"):
+            from .visual_jepa import DepthEncoder, RGBDEncoder, FusionEncoder, ActionPredictor, StateDecoder
             p=self.p; latent=int(p["latent_dim"])
-            self.depth_encoder=DepthEncoder(latent).to(self.device)
+            self.visual_encoder=(DepthEncoder(latent) if kind=="visual_jepa" else RGBDEncoder(latent)).to(self.device)
             self.fusion=FusionEncoder(p["obs_dim"],latent).to(self.device)
             self.predictor=ActionPredictor(
                 latent,p["action_dim"],p.get("mc_dropout_probability",0.1)
             ).to(self.device)
             self.decoder=StateDecoder(latent,p["obs_dim"]).to(self.device)
-            for key,module in (("depth_encoder",self.depth_encoder),("fusion",self.fusion),
+            encoder_key="depth_encoder" if kind=="visual_jepa" else "rgbd_encoder"
+            for key,module in ((encoder_key,self.visual_encoder),("fusion",self.fusion),
                                ("predictor",self.predictor),("decoder",self.decoder)):
                 module.load_state_dict(p[key]); module.eval()
         else: raise ValueError("kind must be mlp, ensemble, jepa or visual_jepa")
         self.obs_dim=int(self.p["obs_dim"]); self.action_dim=int(self.p["action_dim"])
     def encode_depth_batch(self,depth,valid=None):
-        if self.kind!="visual_jepa": raise RuntimeError("encode_depth_batch requires visual_jepa")
+        if self.kind!="visual_jepa": raise RuntimeError("encode_depth_batch requires depth-only visual_jepa")
         d=np.asarray(depth,dtype=np.float32)
         if d.ndim==4 and d.shape[-1]==1: d=d[...,0]
         if d.ndim!=3: raise ValueError("depth batch must be [B,H,W]")
@@ -103,10 +111,10 @@ class WorldModelPredictor:
         with torch.no_grad():
             dt=torch.as_tensor(d,dtype=torch.float32,device=self.device)
             vt=torch.as_tensor(v,dtype=torch.float32,device=self.device)
-            return self.depth_encoder(dt,vt).cpu().numpy()
+            return self.visual_encoder(dt,vt).cpu().numpy()
 
     def encode_depth(self,depth,valid=None):
-        if self.kind!="visual_jepa": raise RuntimeError("encode_depth requires visual_jepa")
+        if self.kind!="visual_jepa": raise RuntimeError("encode_depth requires depth-only visual_jepa")
         d=np.asarray(depth,dtype=np.float32)
         if d.ndim==3 and d.shape[-1]==1: d=d[...,0]
         if d.ndim!=2: raise ValueError("depth must be [H,W]")
@@ -116,9 +124,36 @@ class WorldModelPredictor:
         with torch.no_grad():
             dt=torch.as_tensor(d[None],dtype=torch.float32,device=self.device)
             vt=torch.as_tensor(v[None],dtype=torch.float32,device=self.device)
-            return self.depth_encoder(dt,vt).cpu().numpy()[0]
+            return self.visual_encoder(dt,vt).cpu().numpy()[0]
+    def encode_rgbd_batch(self,rgb,depth,valid=None):
+        if self.kind!="rgbd_jepa": raise RuntimeError("encode_rgbd_batch requires rgbd_jepa")
+        from .visual_jepa import _rgb_tensor
+        r=np.asarray(rgb); d=np.asarray(depth,dtype=np.float32)
+        if r.ndim==4 and r.shape[-1]==3: pass
+        elif r.ndim==4 and r.shape[1]==3: r=np.moveaxis(r,1,-1)
+        else: raise ValueError("RGB batch must be [B,H,W,3] or [B,3,H,W]")
+        if d.ndim==4 and d.shape[-1]==1: d=d[...,0]
+        if d.ndim!=3 or len(r)!=len(d) or r.shape[1:3]!=d.shape[1:3]:
+            raise ValueError("RGB and depth batch shapes do not align")
+        v=((d>0)&np.isfinite(d)).astype(np.float32) if valid is None else np.asarray(valid,dtype=np.float32)
+        if v.ndim==4 and v.shape[-1]==1: v=v[...,0]
+        if v.shape!=d.shape: raise ValueError("Depth validity mask batch must match depth")
+        rt=torch.as_tensor(np.stack([_rgb_tensor(x) for x in r]),dtype=torch.float32,device=self.device)
+        dt=torch.as_tensor(d,dtype=torch.float32,device=self.device); vt=torch.as_tensor(v,dtype=torch.float32,device=self.device)
+        with torch.no_grad(): return self.visual_encoder(rt,dt,vt).cpu().numpy()
+    def encode_rgbd(self,rgb,depth,valid=None):
+        r=np.asarray(rgb); d=np.asarray(depth)
+        if r.ndim==3: r=r[None]
+        if d.ndim==2: d=d[None]
+        if valid is None: v=None
+        else:
+            v=np.asarray(valid)
+            if v.ndim==3 and v.shape[-1]==1: v=v[...,0]
+            if v.ndim==2: v=v[None]
+        return self.encode_rgbd_batch(r,d,v)[0]
     def predict_with_hidden(self,obs,action,hidden):
-        if self.kind!="visual_jepa": raise RuntimeError("predict_with_hidden requires visual_jepa")
+        if self.kind not in ("visual_jepa","rgbd_jepa"):
+            raise RuntimeError("predict_with_hidden requires visual_jepa or rgbd_jepa")
         o=np.asarray(obs,dtype=np.float32); a=np.asarray(action,dtype=np.float32); h=np.asarray(hidden,dtype=np.float32)
         if o.ndim==1:o=o[None,:]
         if a.ndim==1:a=a[None,:]
@@ -156,8 +191,8 @@ class WorldModelPredictor:
             next_hidden=latent_stack.mean(0).cpu().numpy()
         return delta,reward,uncertainty,next_hidden
     def predict(self,obs,action):
-        if self.kind=="visual_jepa":
-            raise RuntimeError("visual_jepa requires image-derived hidden state; use predict_with_hidden")
+        if self.kind in ("visual_jepa","rgbd_jepa"):
+            raise RuntimeError(f"{self.kind} requires image-derived hidden state; use predict_with_hidden")
 
         o=np.asarray(obs,dtype=np.float32); a=np.asarray(action,dtype=np.float32)
         if o.ndim==1:o=o[None,:]
@@ -234,7 +269,7 @@ def generate_candidate_population(
     if generator == "uniform":
         candidates = make_candidates(base_action, n_candidates, horizon, seed)
         if hasattr(predictor, "predict_with_hidden"):
-            if initial_hidden is None: raise ValueError("visual_jepa candidate generation requires initial_hidden")
+            if initial_hidden is None: raise ValueError("visual world-model candidate generation requires initial_hidden")
             from .cem import _score_population
             order, scores, _, info, margin, _ = _score_population(
                 predictor, obs, candidates, initial_hidden=initial_hidden
@@ -309,17 +344,30 @@ def generate_decisions(
                 decision_seed = int(seed + len(rows))
                 initial_hidden = None
                 visual_context_timestamp = None
-                if kind == "visual_jepa":
-                    for key in ("depth", "depth_timestamps", "observation_timestamps"):
-                        if key not in g: raise ValueError(f"{eid}: visual_jepa requires {key}")
+                if kind in ("visual_jepa","rgbd_jepa"):
+                    keys=("depth","depth_timestamps","observation_timestamps")
+                    if kind=="rgbd_jepa": keys=keys+("rgb","rgb_timestamps")
+                    for key in keys:
+                        if key not in g: raise ValueError(f"{eid}: {kind} requires {key}")
                     source_time=float(g["observation_timestamps"][t])
                     frame_times=np.asarray(g["depth_timestamps"],dtype=np.float64)
                     frame_index=int(np.searchsorted(frame_times,source_time,side="right")-1)
                     if frame_index<0: raise ValueError(f"{eid}:{t}: no causal depth frame")
                     depth=np.asarray(g["depth"][frame_index],dtype=np.float32)
                     valid=np.asarray(g["depth_valid"][frame_index],dtype=np.float32) if "depth_valid" in g else None
-                    initial_hidden=predictor.encode_depth(depth,valid)
-                    visual_context_timestamp=float(frame_times[frame_index])
+                    if kind=="rgbd_jepa":
+                        from .visual_jepa import _aligned_rgbd_indices
+                        rgb_times=np.asarray(g["rgb_timestamps"],dtype=np.float64)
+                        ri,di=_aligned_rgbd_indices(rgb_times,frame_times,[source_time],eid,
+                            float(predictor.p.get("preprocessing",{}).get("sync_tolerance_seconds",.051)))
+                        depth=np.asarray(g["depth"][int(di[0])],dtype=np.float32)
+                        valid=np.asarray(g["depth_valid"][int(di[0])],dtype=np.float32) if "depth_valid" in g else None
+                        rgb=np.asarray(g["rgb"][int(ri[0])])
+                        initial_hidden=predictor.encode_rgbd(rgb,depth,valid)
+                        visual_context_timestamp={"rgb":float(rgb_times[ri[0]]),"depth":float(frame_times[di[0]])}
+                    else:
+                        initial_hidden=predictor.encode_depth(depth,valid)
+                        visual_context_timestamp=float(frame_times[frame_index])
                 candidates, scores, info, order, margin, generation = (
                     generate_candidate_population(
                         predictor, obs[t], actions[t], n_candidates, horizon,
@@ -331,7 +379,7 @@ def generate_decisions(
                 # outcomes are passed to candidate generation or scoring.
                 model_payload = predictor.p
                 obs_scale = (
-                    model_payload["obs_std"] if kind in ("jepa","visual_jepa")
+                    model_payload["obs_std"] if kind in ("jepa","visual_jepa","rgbd_jepa")
                     else model_payload["x_std"][:predictor.obs_dim]
                 )
                 decision = {
@@ -380,7 +428,7 @@ def generate_decisions(
 def main_generate():
     p=argparse.ArgumentParser()
     p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
-    p.add_argument("--model",choices=["mlp","ensemble","jepa","visual_jepa"],required=True)
+    p.add_argument("--model",choices=["mlp","ensemble","jepa","visual_jepa","rgbd_jepa"],required=True)
     p.add_argument("--output",required=True); p.add_argument("--split")
     p.add_argument("--split-name",default="test_id")
     p.add_argument("--candidates",type=int,default=128)
@@ -435,3 +483,4 @@ def main_attach():
         stream.write("".join(json.dumps(row)+"\n" for row in rows))
     print(json.dumps({"output":str(out),"labeled_decisions":len(rows),
                       "missing_decisions":len(missing),"complete":not missing},indent=2))
+
