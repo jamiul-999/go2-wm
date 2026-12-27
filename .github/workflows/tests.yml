@@ -26,10 +26,11 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          notebook = json.loads(Path("notebooks/01_go2_phase1_kaggle.ipynb").read_text())
-          for index, cell in enumerate(notebook["cells"]):
-              if cell["cell_type"] == "code":
-                  compile("".join(cell["source"]), f"notebook-cell-{index}", "exec")
+          for notebook_path in ("notebooks/01_go2_phase1_kaggle.ipynb", "notebooks/02_rgbd_jepa_real_evaluation.ipynb"):
+              notebook = json.loads(Path(notebook_path).read_text())
+              for index, cell in enumerate(notebook["cells"]):
+                  if cell["cell_type"] == "code":
+                      compile("".join(cell["source"]), f"{notebook_path}-cell-{index}", "exec")
           PY
       - run: pytest -q
 

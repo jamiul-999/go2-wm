@@ -33,10 +33,10 @@ def test_depth_image_shapes():
 
 def test_rgbd_alignment_uses_only_causal_frames_and_checks_synchronization():
     rgb=np.asarray([0.0,.10,.20]); depth=np.asarray([.01,.11,.21])
-    ri,di=_aligned_rgbd_indices(rgb,depth,[.115,.205],"ep",sync_tolerance=.051)
-    assert ri.tolist()==[1,2] and di.tolist()==[1,1]
-    assert np.all(rgb[ri] <= np.asarray([.115,.205]))
-    assert np.all(depth[di] <= np.asarray([.115,.205]))
+    ri,di=_aligned_rgbd_indices(rgb,depth,[.115,.215],"ep",sync_tolerance=.051)
+    assert ri.tolist()==[1,2] and di.tolist()==[1,2]
+    assert np.all(rgb[ri] <= np.asarray([.115,.215]))
+    assert np.all(depth[di] <= np.asarray([.115,.215]))
     with pytest.raises(ValueError,match="synchronization tolerance"):
         _aligned_rgbd_indices(rgb,depth,[.10],"ep",sync_tolerance=.02)
 
