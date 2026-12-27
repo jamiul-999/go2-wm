@@ -41,6 +41,7 @@ go2wm-profile-dataset = "go2_wm.profiling:main"
 go2wm-merge-jsonl = "go2_wm.merge_jsonl:main"
 go2wm-train-visual-jepa = "go2_wm.visual_jepa:train_main"
 go2wm-eval-visual-jepa = "go2_wm.visual_jepa:evaluate_main"
+go2wm-audit-research = "go2_wm.research_audit:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
