@@ -45,12 +45,17 @@ export WM=/kaggle/working/go2-wm
 export POLICY=/kaggle/working/go2_phase1_artifacts/go2_policy.pt
 export SHARD=$WM/outputs/research/go2_research_v1.h5
 export MANIFEST=$WM/outputs/research/go2_research_v1.manifest.jsonl
+export SPLIT=$WM/outputs/research/go2_research_split_v1.json
 
-python $WM/scripts/phase4_collect_mjlab.py \
-  --simulator-root "$PWD" --checkpoint "$POLICY" \
-  --output "$SHARD" --manifest "$MANIFEST" \
-  --profile train_randomized --episodes 10 --steps 1000 --seed 20000 \
-  --camera-depth --camera-size 64 --camera-interval 5
+bash "$WM/scripts/phase4_collect_research_scale.sh" smoke
+go2wm-validate --shard "$SHARD"
+go2wm-audit-research --shard "$SHARD" --depth-size 64 --min-per-profile 1 \
+  --output "$WM/outputs/research/research_shard_smoke_audit_v1.json"
+go2wm-profile-dataset --shard "$SHARD" --target-episodes 500 --target-steps-per-episode 1000 \
+  --output "$WM/outputs/research/storage_profile_smoke_v1.json"
+
+# Proceed only after the smoke audit passes and camera/randomization values are inspected.
+bash "$WM/scripts/phase4_collect_research_scale.sh" full
 ```
 
 Inspect elapsed time, HDF5 size, transitions per second, simulator stability,
@@ -83,17 +88,14 @@ python $WM/scripts/phase4_collect_mjlab.py \
   --profile ood_actuator_shift --episodes 20 --steps 1000 --seed 93000
 ```
 
-The available profiles are `nominal`, `train_randomized`,
-`ood_low_friction`, `ood_com_shift`, `ood_mass_scale`, `ood_actuator_shift`,
-`ood_sensor_noise`, `ood_observation_delay`, `ood_joint_position_dropout`,
-`ood_rough_terrain`, and `ood_push_disturbance`. The randomized training profile varies friction,
-encoder bias, base COM, physically consistent body mass/inertia, and actuator
-PD gains/effort limits. The two additional OOD profiles isolate body
-mass/inertia scaling and actuator gain/effort shifts respectively. The first collection pass should
-be used to measure actual storage and simulator throughput; the 500–1,000
-episode target is a configurable research target, not a claim that Kaggle will
-finish it within a fixed time. Do not launch concurrent writers on one HDF5
-shard.
+The default full-scale schedule is 320 randomized ID episodes plus 20 episodes
+for each of nine OOD profiles (180 OOD total), giving 500 episodes and up to
+500,000 transitions. All profiles use the same 64×64 depth stream so visual and
+numeric models are evaluated on matched episodes. Set `ID_EPISODES`,
+`OOD_EPISODES_PER_PROFILE`, `STEPS`, `CAMERA_SIZE`, or `CAMERA_INTERVAL`
+to change the schedule. Smoke seed ranges are subsets of full ranges and will
+be skipped by resume. Measure throughput/storage on Kaggle; do not assume the
+full run will finish within a fixed time. Do not launch concurrent HDF5 writers.
 
 The writer publishes each episode through a pending HDF5 group and only exposes
 it under its stable ID after the arrays and metadata are flushed. If a process
@@ -231,23 +233,27 @@ Train the classifier only after you have labeled train and validation
 decisions. The feature function uses current state and candidate/model
 diagnostics; it does not read oracle costs, future residuals, or regret targets.
 
-After oracle-labeling held-out OOD decisions, evaluate the frozen risk model on
-the OOD split; do not refit its threshold on test data:
-
-```bash
-go2wm-train-risk evaluate \
-  --decisions "$WM/outputs/research/ensemble_ood_labeled_v1.jsonl" \
-  --split "$WM/outputs/research/go2_research_split_v1.json" \
-  --checkpoint "$WM/checkpoints/research_risk_v1.json" \
-  --split-name test_ood \
-  --output "$WM/outputs/research/risk_ood_v1.json"
-```
+Train the architecture-specific risk estimator first. It fits on train
+episodes and selects thresholds using validation episodes; test-ID and OOD
+decisions are not used to fit.
 
 ```bash
 go2wm-train-risk train \
   --decisions "$WM/outputs/research/ensemble_all_labeled_v1.jsonl" \
   --split "$WM/outputs/research/go2_research_split_v1.json" \
   --output "$WM/checkpoints/research_risk_v1.json"
+
+go2wm-train-risk evaluate \
+  --decisions "$WM/outputs/research/ensemble_test_id_labeled_v1.jsonl" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --checkpoint "$WM/checkpoints/research_risk_v1.json" \
+  --split-name test_id --output "$WM/outputs/research/risk_test_id_v1.json"
+
+go2wm-train-risk evaluate \
+  --decisions "$WM/outputs/research/ensemble_test_ood_labeled_v1.jsonl" \
+  --split "$WM/outputs/research/go2_research_split_v1.json" \
+  --checkpoint "$WM/checkpoints/research_risk_v1.json" \
+  --split-name test_ood --output "$WM/outputs/research/risk_test_ood_v1.json"
 ```
 
 Run standard CEM and risk-aware CEM on the same environment profile, seeds,
@@ -283,8 +289,9 @@ before interpreting its performance.
   pinned Mjlab CameraSensor API, but it has **not yet been executed on the user's
   exact Kaggle runtime**. Treat it as integration-unverified until a short
   camera-enabled simulator smoke episode passes there.
-- The current JEPA implementation remains numeric/proprioceptive, not a visual
-  JEPA; raw depth/RGB capture does not mean a visual model has been trained.
+- Numeric JEPA and depth-conditioned visual JEPA are separate architectures.
+  A visual checkpoint exists only after real depth collection and successful
+  visual-model training.
 - A simulator oracle over a finite candidate set is not global action optimality.
 - The generic MPC code becomes simulator-integrated only when run through this
   pinned adapter in Kaggle; passing CI does not prove that integration.
@@ -363,21 +370,16 @@ Train/evaluate after the depth stream is validated:
 
 ```bash
 go2wm-train-visual-jepa --shard "$SHARD" --split "$SPLIT" \
-  --output "$WM/checkpoints/visual_jepa_v1.pt" \
-  --epochs 80 --batch-size 128 --latent 128 --seed 2026
+  --output "$WM/checkpoints/research_visual_jepa_v1.pt" \
+  --epochs 60 --batch-size 128 --latent 128 --seed 2026
 
-go2wm-eval-visual-jepa --shard "$SHARD" \
-  --checkpoint "$WM/checkpoints/visual_jepa_v1.pt" \
+go2wm-matched-evaluation --shard "$SHARD" --split "$SPLIT" \
   --split-name test_id \
-  --output "$WM/outputs/research/visual_jepa_test_id_v1.json"
-
-python "$WM/scripts/phase7_compare_models.py" \
-  --shard "$SHARD" --split "$SPLIT" \
-  --mlp "$WM/checkpoints/deterministic_mlp.pt" \
-  --ensemble "$WM/checkpoints/ensemble.pt" \
-  --jepa "$WM/checkpoints/numeric_jepa.pt" \
-  --visual-jepa "$WM/checkpoints/visual_jepa_v1.pt" \
-  --output "$WM/outputs/research/matched_with_visual_jepa_v1.json"
+  --mlp "$WM/checkpoints/research_dynamics_v1.pt" \
+  --ensemble "$WM/checkpoints/research_ensemble_v1.pt" \
+  --jepa "$WM/checkpoints/research_jepa_v1.pt" \
+  --visual-jepa "$WM/checkpoints/research_visual_jepa_v1.pt" \
+  --output "$WM/outputs/research/matched_with_visual_jepa_test_id_v1.json"
 ```
 
 The visual JEPA action predictor uses MC dropout during planning to estimate
