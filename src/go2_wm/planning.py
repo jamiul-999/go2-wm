@@ -13,6 +13,7 @@ from .dynamics import DynamicsMLP
 from .ensemble import GaussianDynamicsMLP
 from .jepa import Decoder, Encoder, Predictor
 
+
 def validate_planning_checkpoint(kind, payload):
     """Fail closed unless a checkpoint matches the simulator-oracle planning contract."""
     if kind not in ("mlp", "ensemble", "jepa", "visual_jepa", "rgbd_jepa"):

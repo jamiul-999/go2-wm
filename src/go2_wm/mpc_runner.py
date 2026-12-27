@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+
 from .cem import run_closed_loop_cem, run_closed_loop_risk_aware_cem
 from .collect_cli import (
     profile_overrides,
@@ -17,6 +18,7 @@ from .collect_cli import (
 )
 from .mjlab_adapter import PINNED_UNITREE_COMMIT, PinnedGo2MjlabAdapter
 from .planning import WorldModelPredictor
+
 
 def _sha256(path):
     digest=hashlib.sha256()
