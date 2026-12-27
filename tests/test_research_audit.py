@@ -10,7 +10,8 @@ def record():
  "depth":np.ones((2,64,64),np.float32),"depth_valid":np.ones((2,64,64),np.uint8),
  "depth_timestamps":np.array([0.,.04]),"observation_timestamps":np.array([0.,.02,.04]),
  "next_observation_timestamps":np.array([.02,.04,.06]),
- "imu_accel":np.zeros((n,3),np.float32),"imu_gyro":np.zeros((n,3),np.float32),\n "imu_timestamps":np.array([0.,.02,.04]),
+ "imu_accel":np.zeros((n,3),np.float32),"imu_gyro":np.zeros((n,3),np.float32),
+ "imu_timestamps":np.array([0.,.02,.04]),
  "foot_found":np.ones((n,4),bool),"foot_force":np.ones((n,4),np.float32),
  "foot_current_air_time":np.zeros((n,4),np.float32),"foot_last_air_time":np.zeros((n,4),np.float32),
  "foot_current_contact_time":np.ones((n,4),np.float32),"foot_last_contact_time":np.ones((n,4),np.float32)}
