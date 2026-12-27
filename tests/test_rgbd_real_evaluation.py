@@ -1,11 +1,10 @@
-import json
-
 import h5py
+import json
 import numpy as np
 import torch
 
-from go2_wm.data import write_episode
 from go2_wm.cem import run_closed_loop_cem
+from go2_wm.data import write_episode
 from go2_wm.matched_evaluation import evaluate_matched
 from go2_wm.planning import WorldModelPredictor, generate_candidate_population
 from go2_wm.real_rgbd import evaluate_real_rgbd, import_real_rgbd_npz
@@ -53,7 +52,7 @@ def test_depth_checkpoint_remains_loadable_and_rgbd_predictor_runs_cem(tmp_path)
     old=tmp_path/"legacy_depth.pt"; _rgbd_checkpoint(old,"depth_action_conditioned_jepa")
     legacy=WorldModelPredictor("visual_jepa",old,device="cpu")
     hidden=legacy.encode_depth(np.ones((8,8),np.float32))
-    delta,reward,uncertainty,next_hidden=legacy.predict_with_hidden(np.zeros(44),np.zeros(3),hidden)
+    delta,reward,_uncertainty,next_hidden=legacy.predict_with_hidden(np.zeros(44),np.zeros(3),hidden)
     assert delta.shape==(1,44) and reward.shape==(1,) and next_hidden.shape==(1,8)
 
     path=tmp_path/"rgbd.pt"; _rgbd_checkpoint(path)
@@ -109,6 +108,7 @@ def test_real_rgbd_import_and_representation_report_preserve_source_without_fake
     metadata=tmp_path/"meta.json"
     metadata.write_text(json.dumps({"source_dataset":"test/real_go2","license":"apache-2.0",
         "source_url":"https://example.invalid/real","source_revision":"abc123",
+        "timestamp_convention":"seconds from episode start",
         "camera_metadata":{"camera":"D435i","fps":10},"depth_encoding":{"unit":"mm","codec":"test"},
         "action_semantics":"measured velocity, not a command"}))
     real=tmp_path/"real.h5"

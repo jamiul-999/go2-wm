@@ -2,6 +2,7 @@
   "source_dataset": "nullPointerExcept1on/realworld_go2_task0",
   "source_url": "https://huggingface.co/datasets/nullPointerExcept1on/realworld_go2_task0",
   "source_revision": "<record the resolved Hugging Face dataset commit>",
+  "timestamp_convention": "LeRobot per-row timestamp in seconds within each episode.",
   "license": "apache-2.0",
   "citation": "Dataset card currently lists [More Information Needed].",
   "camera_metadata": {

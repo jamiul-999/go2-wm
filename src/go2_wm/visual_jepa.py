@@ -1,10 +1,18 @@
 """Depth-conditioned action JEPA with causal asynchronous frame alignment."""
 from __future__ import annotations
-import argparse, bisect, copy, hashlib, json
+import argparse
+import bisect
+import copy
+import hashlib
+import json
 from pathlib import Path
-import h5py, numpy as np, torch
+
+import h5py
+import numpy as np
+import torch
 from torch import nn
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import DataLoader, Dataset
+
 from .splits import validate_manifest
 
 
@@ -203,7 +211,7 @@ class VisualEpisodeDataset(Dataset):
         return self._h5
     def __getitem__(self,index):
         ep=bisect.bisect_right(self.offsets,index)-1
-        eid,n,camera,_,_=self.records[ep]; local=index-self.offsets[ep]
+        eid,_,camera,_,_=self.records[ep]; local=index-self.offsets[ep]
         g=self._file()["episodes"][eid]
         if self.modality=="rgbd":
             ri0,di0,ri1,di1=camera
@@ -284,8 +292,8 @@ def train(shard,split_file,output,epochs=80,batch_size=128,latent=128,
                 nn.utils.clip_grad_norm_([p for m in modules.values() for p in m.parameters()],10.)
                 optimizer.step()
                 with torch.no_grad():
-                    for k in target:
-                        for tp,op in zip(target[k].parameters(),modules[k].parameters()):
+                    for k,target_module in target.items():
+                        for tp,op in zip(target_module.parameters(),modules[k].parameters()):
                             tp.mul_(ema).add_(op,alpha=1-ema)
             for m in modules.values(): m.eval()
             val_losses=[]
@@ -419,8 +427,8 @@ def train_rgbd(shard,split_file,output,epochs=80,batch_size=128,latent=128,
                 nn.utils.clip_grad_norm_([p for m in modules.values() for p in m.parameters()],10.)
                 optimizer.step()
                 with torch.no_grad():
-                    for k in target:
-                        for tp,op in zip(target[k].parameters(),modules[k].parameters()):
+                    for k,target_module in target.items():
+                        for tp,op in zip(target_module.parameters(),modules[k].parameters()):
                             tp.mul_(ema).add_(op,alpha=1-ema)
             for m in modules.values(): m.eval()
             vals=[]
@@ -543,6 +551,8 @@ def train_rgbd_main():
     p.add_argument("--sync-tolerance",type=float,default=.051); p.add_argument("--workers",type=int,default=0)
     p.add_argument("--report",default=None,help="New JSON report path; defaults to <checkpoint>.train.json")
     a=p.parse_args(); report=Path(a.report) if a.report else Path(str(a.output)+".train.json")
+    if report.resolve()==Path(a.output).resolve():
+        raise ValueError("Training report and checkpoint must use different paths")
     if report.exists(): raise FileExistsError(f"Refusing to overwrite training report: {report}")
     result=train_rgbd(a.shard,a.split,a.output,epochs=a.epochs,
         batch_size=a.batch_size,latent=a.latent,seed=a.seed,sync_tolerance=a.sync_tolerance,workers=a.workers)

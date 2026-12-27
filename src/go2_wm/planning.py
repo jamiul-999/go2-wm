@@ -1,13 +1,16 @@
 """Action-conditioned model inference and finite-candidate MPC proposal generation."""
 from __future__ import annotations
-import argparse,json
+import argparse
+import json
 from pathlib import Path
-import numpy as np, torch
-from torch import nn
+
 import h5py
+import numpy as np
+import torch
+
 from .dynamics import DynamicsMLP
 from .ensemble import GaussianDynamicsMLP
-from .jepa import Encoder,Predictor,Decoder
+from .jepa import Decoder, Encoder, Predictor
 
 def validate_planning_checkpoint(kind, payload):
     """Fail closed unless a checkpoint matches the simulator-oracle planning contract."""
@@ -86,7 +89,13 @@ class WorldModelPredictor:
             self.decoder=Decoder(p["latent_dim"],p["obs_dim"]).to(self.device); self.decoder.load_state_dict(p["decoder"])
             self.encoder.eval(); self.predictor.eval(); self.decoder.eval()
         elif kind in ("visual_jepa","rgbd_jepa"):
-            from .visual_jepa import DepthEncoder, RGBDEncoder, FusionEncoder, ActionPredictor, StateDecoder
+            from .visual_jepa import (
+                ActionPredictor,
+                DepthEncoder,
+                FusionEncoder,
+                RGBDEncoder,
+                StateDecoder,
+            )
             p=self.p; latent=int(p["latent_dim"])
             self.visual_encoder=(DepthEncoder(latent) if kind=="visual_jepa" else RGBDEncoder(latent)).to(self.device)
             self.fusion=FusionEncoder(p["obs_dim"],latent).to(self.device)

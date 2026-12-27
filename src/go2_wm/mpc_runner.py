@@ -1,14 +1,18 @@
 """Run resumable receding-horizon CEM or risk-aware CEM episodes in Go2 MuJoCo."""
 from __future__ import annotations
-import argparse, hashlib, json, os
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
+
 import numpy as np
-from .cem import run_closed_loop_cem,run_closed_loop_risk_aware_cem
+from .cem import run_closed_loop_cem, run_closed_loop_risk_aware_cem
 from .collect_cli import (
     profile_overrides, sensor_profile_overrides,
     terrain_profile_enabled, push_profile_enabled,
 )
-from .mjlab_adapter import PINNED_UNITREE_COMMIT,PinnedGo2MjlabAdapter
+from .mjlab_adapter import PINNED_UNITREE_COMMIT, PinnedGo2MjlabAdapter
 from .planning import WorldModelPredictor
 
 def _sha256(path):

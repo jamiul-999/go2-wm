@@ -45,11 +45,11 @@ def import_real_rgbd_npz(inputs, output, metadata_path, depth_scale_to_meters=No
     metadata_path = Path(metadata_path)
     base = json.loads(metadata_path.read_text())
     if not isinstance(base, dict):
-        raise ValueError("Metadata JSON must contain an object")
+        raise TypeError("Metadata JSON must contain an object")
     source = base.get("source_dataset", SOURCE_DATASET)
     license_name = base.get("license", "")
-    if not source or not license_name:
-        raise ValueError("Dataset source and license must be recorded in metadata")
+    if not source or not license_name or not base.get("timestamp_convention"):
+        raise ValueError("Dataset source, license and timestamp convention must be recorded in metadata")
     inputs = [Path(x) for x in inputs]
     if not inputs:
         raise ValueError("At least one per-episode NPZ input is required")
@@ -101,6 +101,7 @@ def import_real_rgbd_npz(inputs, output, metadata_path, depth_scale_to_meters=No
                     "source_file_sha256": _sha256(npz_path), "data_domain": "physical_unitree_go2",
                     "license": license_name, "source_dataset": source,
                     "source_url": base.get("source_url", SOURCE_URL),
+                    "timestamp_convention": base["timestamp_convention"],
                     "depth_encoding": depth_meta,
                     "depth_decoding": {"output_unit": "meters", "scale_to_meters": float(scale),
                                        "validity": "finite and > 0; invalid values stored as zero plus mask"},
@@ -182,7 +183,7 @@ def _mmd_rbf(x, y, seed=2026, max_samples=512):
 
 
 def _distribution(a, b, seed):
-    return {"count_a": int(len(a)), "count_b": int(len(b)),
+    return {"count_a": len(a), "count_b": len(b),
             "mean_l2": float(np.linalg.norm(a.mean(0)-b.mean(0))),
             "std_l2": float(np.linalg.norm(a.std(0)-b.std(0))),
             "rbf_mmd_squared": _mmd_rbf(a,b,seed)}

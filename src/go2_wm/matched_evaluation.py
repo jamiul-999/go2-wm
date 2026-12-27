@@ -15,8 +15,8 @@ import h5py
 import numpy as np
 
 from .planning import WorldModelPredictor
-from .visual_jepa import _aligned_rgbd_indices, _rgb_image
 from .splits import validate_manifest
+from .visual_jepa import _aligned_rgbd_indices, _rgb_image
 
 FEATURE_GROUPS = {
     "base_ang_vel_and_projected_gravity": (0, 6),
@@ -131,7 +131,7 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
         raise ValueError("rollout_stride must be positive")
     if not checkpoints:
         raise ValueError("At least one model checkpoint is required")
-    manifest, episodes = _load_split(
+    _, episodes = _load_split(
         shard, split_file, split_name,
         require_visual=("rgbd_jepa" if "rgbd_jepa" in checkpoints else
                         "visual_jepa" if "visual_jepa" in checkpoints else False),
@@ -143,12 +143,10 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
     reports = {}
     total_transitions = sum(len(row["obs"]) for row in episodes)
     for kind, predictor in models.items():
-        visual = kind in ("visual_jepa", "rgbd_jepa")
         one_state, one_reward, uncertainty = [], [], []
         multi_state = {int(h): [] for h in horizons}
         multi_reward = {int(h): [] for h in horizons}
         for row in episodes:
-            eid = row["episode_id"]
             obs, actions = row["obs"], row["actions"]
             nxt, rewards = row["next_obs"], row["rewards"]
             if kind == "visual_jepa":
@@ -174,7 +172,8 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
             one_state.append(delta - (nxt - obs))
             one_reward.append(pred_reward - rewards)
             uncertainty.extend(pred_unc.tolist())
-            for horizon in multi_state:
+            for horizon, state_rows in multi_state.items():
+                reward_rows = multi_reward[horizon]
                 last_start = len(obs) - horizon
                 for start in range(0, last_start + 1, rollout_stride):
                     state = obs[start].copy()
@@ -194,8 +193,8 @@ def evaluate_matched(shard, split_file, checkpoints, split_name="test_id",
                         state_pred, return_pred = _rollout_proprio(
                             predictor, state, actions[start:start+horizon], horizon,
                         )
-                    multi_state[horizon].append(state_pred - nxt[start + horizon - 1])
-                    multi_reward[horizon].append(
+                    state_rows.append(state_pred - nxt[start + horizon - 1])
+                    reward_rows.append(
                         return_pred - float(np.sum(rewards[start:start+horizon]))
                     )
         state_error = np.concatenate(one_state).astype(np.float64)

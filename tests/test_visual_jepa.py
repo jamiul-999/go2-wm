@@ -1,6 +1,16 @@
+import h5py
 import numpy as np
 import pytest
-from go2_wm.visual_jepa import _aligned_rgbd_indices, _frame_indices, _image, RGBDEncoder
+import torch
+
+from go2_wm.visual_jepa import (
+    ActionPredictor,
+    RGBDEncoder,
+    VisualEpisodeDataset,
+    _aligned_rgbd_indices,
+    _frame_indices,
+    _image,
+)
 
 
 def test_visual_frame_alignment_is_causal():
@@ -32,7 +42,6 @@ def test_rgbd_alignment_uses_only_causal_frames_and_checks_synchronization():
 
 
 def test_rgbd_encoder_masks_invalid_depth_without_reconstructing_pixels():
-    import torch
     model=RGBDEncoder(latent=8).eval()
     rgb=torch.zeros(2,3,16,16)
     depth=torch.full((2,16,16),float("nan")); valid=torch.zeros_like(depth)
@@ -42,8 +51,6 @@ def test_rgbd_encoder_masks_invalid_depth_without_reconstructing_pixels():
 
 
 def test_mc_dropout_action_predictor_has_nonzero_reproducible_predictive_spread():
-    import torch
-    from go2_wm.visual_jepa import ActionPredictor
     model = ActionPredictor(latent=16, action_dim=3, dropout_prob=0.2).eval()
     z = torch.ones(8, 16)
     action = torch.zeros(8, 3)
@@ -57,9 +64,6 @@ def test_mc_dropout_action_predictor_has_nonzero_reproducible_predictive_spread(
 
 
 def test_rgbd_episode_dataset_reads_asynchronous_causal_streams_and_invalid_mask(tmp_path):
-    import h5py
-    import torch
-    from go2_wm.visual_jepa import VisualEpisodeDataset
     shard=tmp_path/"rgbd.h5"
     with h5py.File(shard,"w") as f:
         root=f.create_group("episodes"); g=root.create_group("ep")
@@ -76,7 +80,7 @@ def test_rgbd_episode_dataset_reads_asynchronous_causal_streams_and_invalid_mask
         g.create_dataset("depth_timestamps",data=[.01,.11,.21])
     ds=VisualEpisodeDataset(shard,["ep"],"rgbd",sync_tolerance=.051)
     try:
-        ob,ac,nob,rew,rgb,depth,valid,nrgb,ndep,nvalid=ds[0]
+        _,_,_,_,rgb,depth,valid,_,_,_=ds[0]
         assert rgb.shape==(3,8,8) and torch.all((rgb>=0)&(rgb<=1))
         assert float(depth[0,0])==0.0 and float(valid[0,0])==0.0
         assert float(valid.mean())<1.0
@@ -85,8 +89,6 @@ def test_rgbd_episode_dataset_reads_asynchronous_causal_streams_and_invalid_mask
 
 
 def test_rgbd_dataset_rejects_missing_rgb_modality(tmp_path):
-    import h5py
-    from go2_wm.visual_jepa import VisualEpisodeDataset
     shard=tmp_path/"missing.h5"
     with h5py.File(shard,"w") as f:
         g=f.create_group("episodes").create_group("ep")
