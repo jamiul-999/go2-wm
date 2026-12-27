@@ -1,5 +1,6 @@
 """Depth-conditioned action JEPA with causal asynchronous frame alignment."""
 from __future__ import annotations
+
 import argparse
 import bisect
 import copy

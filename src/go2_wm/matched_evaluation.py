@@ -6,6 +6,7 @@ not later than the planner observation. Open-loop rollouts reuse the predicted
 latent, not future image frames.
 """
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json

@@ -1,5 +1,6 @@
-import h5py
 import json
+
+import h5py
 import numpy as np
 import torch
 
@@ -9,7 +10,12 @@ from go2_wm.matched_evaluation import evaluate_matched
 from go2_wm.planning import WorldModelPredictor, generate_candidate_population
 from go2_wm.real_rgbd import evaluate_real_rgbd, import_real_rgbd_npz
 from go2_wm.visual_jepa import (
-    ActionPredictor, DepthEncoder, FusionEncoder, RGBDEncoder, StateDecoder,
+    ActionPredictor,
+    DepthEncoder,
+    FusionEncoder,
+    RGBDEncoder,
+    StateDecoder,
+    train_rgbd,
 )
 
 
@@ -97,6 +103,23 @@ def test_matched_rgbd_evaluation_reuses_existing_harness(tmp_path):
     report=evaluate_matched(shard,split,{"rgbd_jepa":checkpoint},split_name="test_id",horizons=(1,2),rollout_stride=1)
     assert report["models"]["rgbd_jepa"]["one_step"]["transitions"]==3
     assert report["episode_ids"]==["test_id"]
+
+
+def test_rgbd_training_writes_new_ema_checkpoint_with_hashes_and_preprocessing(tmp_path):
+    shard=tmp_path/"training.h5"
+    for eid in ("train","validation","test_id"):
+        _write_sim_episode(shard,eid)
+    split=tmp_path/"split.json"
+    split.write_text(json.dumps({"splits":{"train":["train"],"validation":["validation"],
+        "test_id":["test_id"]}}))
+    checkpoint=tmp_path/"fresh_rgbd.pt"
+    result=train_rgbd(shard,split,checkpoint,epochs=1,batch_size=3,latent=8,seed=3,device="cpu")
+    payload=torch.load(checkpoint,map_location="cpu",weights_only=False)
+    assert result["checkpoint_sha256"]
+    assert payload["model_type"]=="rgbd_action_conditioned_jepa"
+    assert payload["input_sha256"]["simulation_shard"]
+    assert payload["train_episode_ids"]==["train"]
+    assert payload["preprocessing"]["depth"]=="metric meters, finite values clamped to [0,5] by DepthEncoder"
 
 
 def test_real_rgbd_import_and_representation_report_preserve_source_without_fake_state(tmp_path):

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Decode the public realworld_go2_task0 LeRobot RGB-D episodes to NPZ.
 
 Install/pin LeRobot separately in Kaggle; the exporter makes one episode-sized
@@ -39,7 +38,7 @@ def export(repo_id=REPO_ID, output_dir="outputs/real_rgbd_npz", revision=None,
     except ImportError as exc:
         raise RuntimeError("Install a pinned LeRobot release that reads LeRobot v3 datasets") from exc
     output = Path(output_dir)
-    output.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=False)
     dataset = LeRobotDataset(repo_id, revision=revision, depth_output_unit="m")
     meta = dataset.meta
     features = getattr(meta, "features", {}) or {}
