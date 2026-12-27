@@ -13,6 +13,7 @@ jobs:
       - run: python -m pip install -e ".[dev,model]"
       - run: python -m compileall -q src/go2_wm scripts
       - run: bash -n scripts/phase3_collect_pilot.sh
+      - run: bash -n scripts/phase4_collect_research_scale.sh scripts/phase6_train_research_models.sh
       - run: |
           python - <<'PY'
           import json
