@@ -219,6 +219,7 @@ class VisualEpisodeDataset(Dataset):
             r0=_rgb_tensor(g["rgb"][int(ri0[local])]); r1=_rgb_tensor(g["rgb"][int(ri1[local])])
             d0=np.asarray(g["depth"][int(di0[local])],np.float32)
             d1=np.asarray(g["depth"][int(di1[local])],np.float32)
+            i0,i1=di0,di1
         else:
             i0,i1=camera
             d0=np.asarray(g["depth"][int(i0[local])],np.float32)
