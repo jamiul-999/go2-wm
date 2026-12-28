@@ -78,7 +78,15 @@ def has_complete_oracle(row):
     costs = (row.get("oracle") or {}).get("candidate_costs") or []
     scores = row.get("candidate_scores") or []
     selected = row.get("selected_candidate")
-    return isinstance(selected, int) and len(costs) == len(scores) and len(costs) > 1 and all(isinstance(x, (int, float)) for x in costs)
+    replay_error = (row.get("oracle") or {}).get("initial_state_error")
+    return (
+        isinstance(selected, int)
+        and len(costs) == len(scores)
+        and len(costs) > 1
+        and all(isinstance(x, (int, float)) for x in costs)
+        and isinstance(replay_error, (int, float))
+        and replay_error <= 0.05
+    )
 
 def regret(row):
     costs = row["oracle"]["candidate_costs"]
@@ -200,7 +208,7 @@ with oracle:
     st.subheader("MuJoCo oracle and finite-set regret")
     if not oracle_rows:
         st.warning("No complete oracle records are available for the selected decisions.")
-        st.write("Run the Phase 8 replay smoke test. Regret is displayed only when candidate_costs covers every candidate in that decision.")
+        st.write("Run the Phase 8 replay smoke test. Regret is displayed only when every candidate has an oracle cost and the initial-state replay error is at most 0.05.")
     else:
         vals = [regret(r) for r in oracle_rows]
         st.metric("Decisions with complete oracle costs", len(vals))
