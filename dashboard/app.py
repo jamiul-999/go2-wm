@@ -129,8 +129,11 @@ with overview:
             st.info("Ensemble metrics file is not in this bundle.")
     with b:
         st.markdown("**Decision generation coverage**")
-        coverage = pd.DataFrame(rows).groupby(["model_type","_source_file"], dropna=False).size().reset_index(name="decisions")
-        st.dataframe(coverage, use_container_width=True, hide_index=True)
+        if rows:
+            coverage = pd.DataFrame(rows).groupby(["model_type","_source_file"], dropna=False).size().reset_index(name="decisions")
+            st.dataframe(coverage, use_container_width=True, hide_index=True)
+        else:
+            st.info("No records match the current sidebar filters.")
         st.caption("Decision generation confirms the model/planner interface ran; it does not establish decision quality.")
     st.markdown("**Pipeline status**")
     status = metadata.get("status", {})
@@ -156,8 +159,8 @@ with explorer:
             st.plotly_chart(px.bar(cand, x="Candidate", y="Predicted cost", color="Planner choice", hover_data=["Uncertainty proxy"], title="Model-predicted candidate costs"), use_container_width=True)
             st.caption("Lower predicted cost is preferred. The selected candidate is the planner's choice.")
             seqs = row.get("candidate_sequences", [])
-            chosen = st.selectbox("Candidate sequence", range(min(len(scores),len(seqs))), index=min(int(selected or 0), max(0,min(len(scores),len(seqs))-1)), format_func=lambda i: f"Candidate {i}" + (" · selected" if i == selected else ""))
             if seqs:
+                chosen = st.selectbox("Candidate sequence", range(min(len(scores),len(seqs))), index=min(int(selected or 0), max(0,min(len(scores),len(seqs))-1)), format_func=lambda i: f"Candidate {i}" + (" · selected" if i == selected else ""))
                 actions = []
                 for step, act in enumerate(seqs[chosen]):
                     if len(act) >= 3:
