@@ -10,20 +10,29 @@ st.set_page_config(page_title="Go2 World-Model Reliability", page_icon="🐕", l
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def setting(name, default=""):
+    value = os.getenv(name, "")
+    if not value:
+        try:
+            value = st.secrets.get(name, default)
+        except Exception:
+            value = default
+    return str(value).strip()
+
 def resolve_bundle():
-    configured = os.getenv("GO2_WM_ARTIFACTS_DIR", "").strip()
+    configured = setting("GO2_WM_ARTIFACTS_DIR")
     if configured and Path(configured).exists():
         return Path(configured)
     local = ROOT / "dashboard_bundle"
     if local.exists():
         return local
-    repo_id = os.getenv("HF_DATASET_REPO", "").strip()
+    repo_id = setting("HF_DATASET_REPO")
     if repo_id:
         try:
             from huggingface_hub import snapshot_download
             path = snapshot_download(
                 repo_id=repo_id, repo_type="dataset",
-                token=os.getenv("HF_TOKEN") or None,
+                token=setting("HF_TOKEN") or None,
                 allow_patterns=["manifest.json", "run_metadata.json", "metrics/**", "decisions/**", "oracle/**"],
             )
             return Path(path)
