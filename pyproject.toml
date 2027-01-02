@@ -34,9 +34,23 @@ go2wm-attach-oracle = "go2_wm.planning:main_attach"
 go2wm-train-risk = "go2_wm.risk:main"
 go2wm-evaluate-ensemble-rollouts = "go2_wm.ensemble_eval:main"
 go2wm-phase11 = "go2_wm.phase11:main"
+go2wm-collect-mjlab = "go2_wm.collect_cli:main"
+go2wm-matched-evaluation = "go2_wm.matched_evaluation:main"
+go2wm-run-mpc = "go2_wm.mpc_runner:main"
+go2wm-profile-dataset = "go2_wm.profiling:main"
+go2wm-merge-jsonl = "go2_wm.merge_jsonl:main"
+go2wm-train-visual-jepa = "go2_wm.visual_jepa:train_main"
+go2wm-eval-visual-jepa = "go2_wm.visual_jepa:evaluate_main"
+go2wm-train-rgbd-jepa = "go2_wm.visual_jepa:train_rgbd_main"
+go2wm-eval-rgbd-jepa = "go2_wm.visual_jepa:evaluate_rgbd_main"
+go2wm-export-real-rgbd = "go2_wm.real_rgbd_export:main"
+go2wm-import-real-rgbd = "go2_wm.real_rgbd:import_main"
+go2wm-evaluate-real-rgbd = "go2_wm.real_rgbd:evaluate_main"
+go2wm-audit-research = "go2_wm.research_audit:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+

@@ -1,0 +1,27 @@
+# RGB-D JEPA runs write only to new, unique paths.
+model:
+  type: rgbd_action_conditioned_jepa
+  latent_dim: 128
+  ema: 0.995
+  action_dim: 3
+  observation_dim: 44
+training:
+  epochs: 80
+  batch_size: 64
+  seed: 20261227
+  sync_tolerance_seconds: 0.051
+  split_unit: whole_episode
+preprocessing:
+  rgb: uint8_or_0_255_to_0_1
+  depth: metric_meters
+  depth_valid: explicit_mask_or_finite_positive_depth
+  causal_camera_alignment: latest_timestamp_not_after_observation
+outputs:
+  checkpoint: outputs/rgbd_jepa/research_seed20261227.pt
+  matched_report: outputs/rgbd_jepa/matched_test_id_seed20261227.json
+  real_representation_report: outputs/rgbd_jepa/real_representation_seed20261227.json
+real_dataset:
+  repo_id: nullPointerExcept1on/realworld_go2_task0
+  license: apache-2.0
+  action_semantics: measured_body_velocity_not_command
+  import_mode: decoded_per_episode_npz

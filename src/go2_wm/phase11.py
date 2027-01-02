@@ -54,14 +54,30 @@ def compose_real_state(gyro_body,gravity_body,joint_pos,joint_vel):
 def _write_episode(h5,eid,obs,nxt,timestamps,metadata):
     root=h5.require_group("episodes")
     if eid in root: raise ValueError(f"Episode {eid!r} already exists")
-    g=root.create_group(eid)
-    g.create_dataset("obs",data=np.asarray(obs,np.float32),compression="gzip")
-    g.create_dataset("next_obs",data=np.asarray(nxt,np.float32),compression="gzip")
-    g.create_dataset("timestamps",data=np.asarray(timestamps,np.float64),compression="gzip")
-    g.attrs["metadata_json"]=json.dumps(metadata,sort_keys=True)
-    g.attrs["num_transitions"]=len(obs)
+    pending=f"_pending_{eid}"
+    if pending in root: del root[pending]
+    g=root.create_group(pending)
+    try:
+        g.attrs["commit_state"]="pending"
+        g.create_dataset("obs",data=np.asarray(obs,np.float32),compression="gzip")
+        g.create_dataset("next_obs",data=np.asarray(nxt,np.float32),compression="gzip")
+        g.create_dataset("timestamps",data=np.asarray(timestamps,np.float64),compression="gzip")
+        g.attrs["metadata_json"]=json.dumps(metadata,sort_keys=True)
+        g.attrs["num_transitions"]=len(obs)
+        g.attrs["commit_state"]="complete"
+        h5.flush()
+        root.move(pending,eid)
+        h5.flush()
+    except Exception:
+        if pending in root: del root[pending]
+        h5.flush()
+        raise
 
 def prepare_sim_shard(source_shard,output_shard):
+    if Path(output_shard).exists():
+        raise FileExistsError(f"Refusing to overwrite prepared simulation shard: {output_shard}")
+    if Path(source_shard).resolve()==Path(output_shard).resolve():
+        raise ValueError("Source and output shards must be different paths")
     count=0
     Path(output_shard).parent.mkdir(parents=True,exist_ok=True)
     with h5py.File(source_shard,"r") as src,h5py.File(output_shard,"w") as dst:
@@ -124,6 +140,9 @@ def _read_ids(shard,ids):
     return np.concatenate(xs),np.concatenate(ys)
 
 def train_state_model(sim_shard,split_json,output,epochs=100,hidden=256,batch_size=1024,seed=2026,patience=12):
+    output_path = Path(output)
+    if output_path.exists():
+        raise FileExistsError(f"Refusing to overwrite existing Phase 11 state checkpoint: {output_path}")
     try:
         import torch
         from torch import nn
@@ -160,6 +179,7 @@ def train_state_model(sim_shard,split_json,output,epochs=100,hidden=256,batch_si
       "note":"Action-marginalized state-only transfer baseline; not the main action-conditioned model."}
 
 def evaluate_real(real_shard,checkpoint,output,horizons=(1,5,10,25)):
+    if Path(output).exists(): raise FileExistsError(f"Refusing to overwrite report: {output}")
     try:
         import torch
         from torch import nn
@@ -210,6 +230,7 @@ def evaluate_real(real_shard,checkpoint,output,horizons=(1,5,10,25)):
 
 def evaluate_sim(sim_shard,split_json,checkpoint,split_name,output,horizons=(1,5,10,25)):
     """Evaluate the same state-only checkpoint on held-out simulator episodes."""
+    if Path(output).exists(): raise FileExistsError(f"Refusing to overwrite report: {output}")
     try:
         import torch
         from torch import nn

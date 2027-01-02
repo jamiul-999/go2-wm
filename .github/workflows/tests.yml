@@ -12,14 +12,25 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev,model]"
       - run: python -m compileall -q src/go2_wm scripts
+      - run: >-
+          python -m ruff check
+          src/go2_wm/cem.py src/go2_wm/matched_evaluation.py
+          src/go2_wm/mpc_runner.py src/go2_wm/planning.py
+          src/go2_wm/real_rgbd.py src/go2_wm/real_rgbd_export.py
+          src/go2_wm/visual_jepa.py scripts/phase11_export_real_rgbd_lerobot.py
+          tests/test_rgbd_real_evaluation.py tests/test_visual_jepa.py
       - run: bash -n scripts/phase3_collect_pilot.sh
+      - run: bash -n scripts/phase4_collect_research_scale.sh
+      - run: bash -n scripts/phase6_train_research_models.sh
       - run: |
           python - <<'PY'
           import json
           from pathlib import Path
-          notebook = json.loads(Path("notebooks/01_go2_phase1_kaggle.ipynb").read_text())
-          for index, cell in enumerate(notebook["cells"]):
-              if cell["cell_type"] == "code":
-                  compile("".join(cell["source"]), f"notebook-cell-{index}", "exec")
+          for notebook_path in ("notebooks/01_go2_phase1_kaggle.ipynb", "notebooks/02_rgbd_jepa_real_evaluation.ipynb"):
+              notebook = json.loads(Path(notebook_path).read_text())
+              for index, cell in enumerate(notebook["cells"]):
+                  if cell["cell_type"] == "code":
+                      compile("".join(cell["source"]), f"{notebook_path}-cell-{index}", "exec")
           PY
       - run: pytest -q
+

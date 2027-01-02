@@ -1,5 +1,7 @@
 # Go2 World-Model Reliability: Phases 2–11 Runbook
 
+This is the generic clean-run procedure. For the active pilot that has already completed rollout collection and notebook Phase 4A/4B/4C plus ensemble calibration, start with [POST_PHASE4_KAGGLE_HANDOFF.md](POST_PHASE4_KAGGLE_HANDOFF.md); do not replay the earlier steps below unless a specific artifact is missing.
+
 This runbook starts after the existing Phase 1 PPO checkpoint is saved. It **does not retrain PPO**. Keep the active Phase 1 Kaggle session running until it finishes; do not interrupt it to update the repository.
 
 ## What “complete” means here
@@ -211,13 +213,13 @@ Finite-set regret for a decision is the oracle cost of the model-selected candid
 
 ```bash
 go2wm-train-risk train --decisions outputs/decisions_all_labeled.jsonl \
-  --split outputs/splits.json --output checkpoints/decision_risk.json --epsilon 0.1
+  --split outputs/splits.json --output checkpoints/decision_risk.json --epsilon-quantile 0.90
 go2wm-train-risk evaluate --decisions outputs/decisions_all_labeled.jsonl \
   --split outputs/splits.json --checkpoint checkpoints/decision_risk.json \
   --split-name test_id --output outputs/risk_test_id.json
 ```
 
-The `epsilon` high-regret threshold is in the units of the chosen simulator cost. Set it using the research protocol and validation data before inspecting test labels. Report prevalence, AUROC, Brier score, precision, recall, F1, specificity and calibration. The risk model must not read candidate oracle costs, simulator outcomes, future residuals, next states or regret as features.
+By default, `epsilon` is selected as the 90th percentile of validation-episode finite-set regret; the selected value and method are saved in the risk checkpoint. A fixed `--epsilon` is permitted only when pre-registered independently of test labels. The probability threshold is selected on validation data. Report prevalence, AUROC/AUPRC, Brier score, reliability bins, false-positive and false-negative rates, precision, recall, F1 and specificity. The risk model must not read candidate oracle costs, simulator outcomes, future residuals, next states or regret as features.
 
 ## Phase 10 — offline intervention comparison
 

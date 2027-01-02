@@ -215,6 +215,11 @@ def main():
         raise ValueError("--steps must be a positive integer")
     if not args.checkpoint.is_file():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint.resolve()}")
+    if (args.out / "go2_rollout.npz").exists() or (args.out / "rollout_manifest.json").exists() or (args.out / "go2_rollout.mp4").exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing rollout artifacts in {args.out}. "
+            "Choose a new output directory or explicitly archive the old run first."
+        )
 
     upstream_root = Path.cwd()
     if not (upstream_root / "scripts" / "play.py").is_file():
@@ -406,15 +411,15 @@ def main():
             args.render = False
 
     try:
-        with torch.inference_mode():
-            for step in range(args.steps):
-                current_obs = to_numpy_tree(obs_td)
-                current_state = _ground_truth_snapshot(env, foot_site_ids)
-                command = env.command_manager.get_command("twist")
-                if command is None:
-                    raise RuntimeError("The Go2 task did not expose command term 'twist'.")
-                command_row = _env0(command)
+        for step in range(args.steps):
+            current_obs = to_numpy_tree(obs_td)
+            current_state = _ground_truth_snapshot(env, foot_site_ids)
+            command = env.command_manager.get_command("twist")
+            if command is None:
+                raise RuntimeError("The Go2 task did not expose command term 'twist'.")
+            command_row = _env0(command)
 
+            with torch.inference_mode():
                 policy_action = policy(obs_td)
                 environment_action = policy_action
                 if agent_cfg.clip_actions is not None:
@@ -422,54 +427,57 @@ def main():
                     environment_action = torch.clamp(
                         policy_action, min=-clip, max=clip
                     )
+            # Clone after leaving inference_mode so env.step receives an ordinary
+            # mutable tensor rather than an inference tensor.
+            environment_action = environment_action.clone()
+            next_obs, reward, terminated, truncated, _extras = env.step(
+                environment_action
+            )
 
-                next_obs, reward, terminated, truncated, _extras = env.step(
-                    environment_action
-                )
+            next_td = TensorDict(next_obs, batch_size=[1])
+            next_obs_np = to_numpy_tree(next_td)
+            next_state = _ground_truth_snapshot(env, foot_site_ids)
+            next_command = env.command_manager.get_command("twist")
 
-                next_td = TensorDict(next_obs, batch_size=[1])
-                next_obs_np = to_numpy_tree(next_td)
-                next_state = _ground_truth_snapshot(env, foot_site_ids)
-                next_command = env.command_manager.get_command("twist")
+            obs_rows.append(
+                {key: value[0].copy() for key, value in current_obs.items()}
+            )
+            next_obs_rows.append(
+                {key: value[0].copy() for key, value in next_obs_np.items()}
+            )
+            state_rows.append(current_state)
+            next_state_rows.append(next_state)
+            policy_actions.append(_env0(policy_action))
+            environment_actions.append(_env0(environment_action))
+            action_targets.append(
+                _env0(robot.data.joint_pos_target[:, action_joint_indices])
+            )
+            commands.append(command_row)
+            next_commands.append(_env0(next_command))
+            rewards.append(float(reward[0].detach().cpu()))
+            term = bool(terminated[0].detach().cpu())
+            trunc = bool(truncated[0].detach().cpu())
+            terminated_rows.append(term)
+            truncated_rows.append(trunc)
+            episode_ids.append(0)
+            timesteps.append(step)
 
-                obs_rows.append(
-                    {key: value[0].copy() for key, value in current_obs.items()}
+            obs_td = next_td
+            if args.render:
+                try:
+                    frame = env.render()
+                    if frame is not None:
+                        frames.append(frame)
+                except Exception as exc:
+                    print(f"[WARN] Offscreen rendering stopped: {exc}")
+                    args.render = False
+            if term or trunc:
+                print(
+                    f"Episode ended at step {step + 1}: "
+                    f"terminated={term}, truncated={trunc}"
                 )
-                next_obs_rows.append(
-                    {key: value[0].copy() for key, value in next_obs_np.items()}
-                )
-                state_rows.append(current_state)
-                next_state_rows.append(next_state)
-                policy_actions.append(_env0(policy_action))
-                environment_actions.append(_env0(environment_action))
-                action_targets.append(
-                    _env0(robot.data.joint_pos_target[:, action_joint_indices])
-                )
-                commands.append(command_row)
-                next_commands.append(_env0(next_command))
-                rewards.append(float(reward[0].detach().cpu()))
-                term = bool(terminated[0].detach().cpu())
-                trunc = bool(truncated[0].detach().cpu())
-                terminated_rows.append(term)
-                truncated_rows.append(trunc)
-                episode_ids.append(0)
-                timesteps.append(step)
+                break
 
-                obs_td = next_td
-                if args.render:
-                    try:
-                        frame = env.render()
-                        if frame is not None:
-                            frames.append(frame)
-                    except Exception as exc:
-                        print(f"[WARN] Offscreen rendering stopped: {exc}")
-                        args.render = False
-                if term or trunc:
-                    print(
-                        f"Episode ended at step {step + 1}: "
-                        f"terminated={term}, truncated={trunc}"
-                    )
-                    break
     finally:
         env.close()
 

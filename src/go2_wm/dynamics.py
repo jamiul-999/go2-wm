@@ -31,6 +31,9 @@ def _flatten(shard,ids):
     return x,y
 
 def train(shard,split_file,output,epochs=100,batch_size=1024,hidden=256,lr=1e-3,seed=2026,device=None,patience=12):
+    output_path=Path(output)
+    if output_path.exists(): raise FileExistsError(f"Refusing to overwrite existing dynamics checkpoint: {output_path}")
+    if epochs<1 or batch_size<1 or patience<1: raise ValueError("epochs, batch_size and patience must be positive")
     torch.manual_seed(seed); np.random.seed(seed); device=device or ("cuda" if torch.cuda.is_available() else "cpu")
     split=json.loads(Path(split_file).read_text()); validate_manifest(split)
     xt,yt=_flatten(shard,split["splits"]["train"]); xv,yv=_flatten(shard,split["splits"]["validation"])
@@ -56,7 +59,7 @@ def train(shard,split_file,output,epochs=100,batch_size=1024,hidden=256,lr=1e-3,
     model.load_state_dict(best_state)
     payload={"format_version":1,"model_type":"deterministic_action_conditioned_mlp",
         "state_dict":model.state_dict(),"input_dim":xt.shape[1],"target_dim":yt.shape[1],
-        "obs_dim":xt.shape[1]-1-2,"action_dim":3,"hidden":hidden,
+        "obs_dim":xt.shape[1]-3,"action_dim":3,"target_schema":"state_delta_plus_scalar_reward","hidden":hidden,
         "x_mean":xm,"x_std":xs,"y_mean":ym,"y_std":ys,
         "train_episode_ids":split["splits"]["train"],"split_manifest":split,"seed":seed}
     Path(output).parent.mkdir(parents=True,exist_ok=True); torch.save(payload,output)
@@ -99,5 +102,7 @@ def train_main():
 def evaluate_main():
     p=argparse.ArgumentParser(); p.add_argument("--shard",required=True); p.add_argument("--checkpoint",required=True)
     p.add_argument("--split-name",default="test_id"); p.add_argument("--output",default="outputs/dynamics_metrics.json")
-    a=p.parse_args(); r=evaluate(a.shard,a.checkpoint,a.split_name)
-    q=Path(a.output); q.parent.mkdir(parents=True,exist_ok=True); q.write_text(json.dumps(r,indent=2)); print(json.dumps(r,indent=2))
+    a=p.parse_args(); q=Path(a.output)
+    if q.exists(): raise FileExistsError(f"Refusing to overwrite evaluation report: {q}")
+    r=evaluate(a.shard,a.checkpoint,a.split_name)
+    q.parent.mkdir(parents=True,exist_ok=True); q.write_text(json.dumps(r,indent=2)); print(json.dumps(r,indent=2))
