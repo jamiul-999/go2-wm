@@ -39,16 +39,26 @@ Implemented in the working revision:
   caveats, risk/closed-loop stages, Task-0 representation-only scope, and
   run-manifest generation.
 
-Not established by this source revision: a successful Kaggle session, camera
-integration, collected full dataset, trained research checkpoint, simulator
-replay fidelity, physical Go2 result, Task-0 decoding, or closed-loop benefit.
-Do not present any such result until it is measured and its artifacts are
-recorded.
+Validation evidence is separated by revision. GitHub Actions run `53274483333`
+for PR #4 at pre-review-fix commit `d99d379d0a93b80368b030342273a92896c4bfe9`
+completed successfully with the 87-test suite. The earlier run `52081387832`
+at `0b0d009670f22f389091a64f6c4155d521c9bf5e` was a distinct 77-test result;
+it is not the validation count for this pipeline revision. The subsequent
+notebook execution-order fix has its own local validation: 89 pytest tests
+passed, changed-file Ruff passed, compileall and shell syntax passed, and all
+notebook cells parsed with no Ruff F821 undefined names. A new PR CI result for
+that fix is pending until it is pushed.
 
-**Branch:** `codex/rgbd-jepa-real-evaluation` (based on `codex/research-proposal-alignment`)  
-**Audit date:** 2026-12-27  
+Not established by source implementation or CI: a successful Kaggle session,
+camera integration, collected full dataset, trained research checkpoint,
+simulator replay fidelity, physical Go2 result, Task-0 decoding, or closed-loop
+benefit. Do not present any such result until it is measured and its artifacts
+are recorded.
+
+**Branch:** `codex/kaggle-full-research-pipeline` (review fix based on PR #4)
+**Audit date:** 2027-01-02
 **Simulator contract:** Unitree checkout commit `9a8e1313c762e7f21ca9543950c8323a7d24e230`  
-**Evidence boundary:** Repository source, prior user-provided Kaggle logs, and GitHub Actions run `52081387832` for commit `0b0d009670f22f389091a64f6c4155d521c9bf5e` (77 tests passed; changed-file Ruff, compileall, shell syntax, and notebook syntax passed). The changes in this revision have not been executed inside the user's Kaggle runtime; CI is not Mjlab integration evidence.
+**Evidence boundary:** Repository source, prior user-provided Kaggle logs, and the distinct CI runs recorded above. The changes in this revision have not been executed inside the user's Kaggle runtime; CI is not Mjlab integration evidence.
 
 ## Implemented in this revision
 
@@ -72,7 +82,7 @@ The collector implementation in the latest branch revision is the resumable adap
 | Closed-loop runner | CLI to run standard or risk-aware CEM through the pinned simulator adapter, with hashed model/controller provenance and immutable output files. | Run on Kaggle, compare paired seeds, and inspect simulator stability. |
 | Candidate generation | Offline decision generation now defaults to final-population CEM candidates; uniform random candidates remain an explicit diagnostic option. Oracle replay evaluates the exact candidate population used to define finite-set regret. | Regenerate versioned decision files; old pilot random candidate files remain unchanged. |
 | Depth JEPA | Separate action-conditioned depth JEPA encoder/fusion/predictor/physical-state decoder; causal asynchronous frame alignment; latent rollout integrated with CEM/MPC; matched evaluation supports optional visual checkpoint. MC-dropout provides an uncalibrated predictive-spread proxy for risk-aware planning. | Requires depth-enabled collection, visual JEPA training, calibration and a live simulator test. No trained depth JEPA checkpoint is claimed. |
-| RGB-D JEPA | Added RGB and metric-depth/validity encoders with camera-time causal selection and configurable synchronization tolerance. Preserves EMA target encoding, action-conditioned latent prediction, state/reward probes, latent-only rollout, and separate `rgbd_jepa` checkpoint type. Existing depth-only checkpoint loading remains on the unchanged `visual_jepa` path. | Implemented and unit-tested; the GitHub Actions suite passed 77 tests. No camera-enabled Mjlab run, GPU training run, or experimental result is claimed. |
+| RGB-D JEPA | Added RGB and metric-depth/validity encoders with camera-time causal selection and configurable synchronization tolerance. Preserves EMA target encoding, action-conditioned latent prediction, state/reward probes, latent-only rollout, and separate `rgbd_jepa` checkpoint type. Existing depth-only checkpoint loading remains on the unchanged `visual_jepa` path. | Implemented and unit-tested; the pre-review-fix PR #4 GitHub Actions suite passed 87 tests (run `53274483333`). The earlier 77-test run was at commit `0b0d009670f22f389091a64f6c4155d521c9bf5e`. No camera-enabled Mjlab run, GPU training run, or experimental result is claimed. |
 | RGB-D planner and matched evaluation | New `rgbd_jepa` predictor encodes current RGB-D context and reuses CEM/MPC latent prediction; existing matched evaluator accepts the checkpoint and uses identical simulator episodes/actions. | Code implemented; synthetic CEM and matched fixtures added. No live Mjlab inference is integration-tested. |
 | Real RGB-D import | LeRobot v3 exporter for `nullPointerExcept1on/realworld_go2_task0` writes one predecoded RGB-D NPZ per physical episode; separate HDF5 importer preserves source IDs, timestamps, camera/depth metadata, licenses, provenance, SHA-256 values and measured-velocity semantics. It does not construct `obs` or command `actions`. | Code implemented; synthetic importer/evaluator tests added. Hugging Face video decoding and the dataset itself have not been run in Kaggle. |
 | Real RGB-D representation comparison | Frozen RGB-D encoder is applied to matched simulation test-ID/test-OOD and physical image frames using common preprocessing. Reports feature mean/std distances and RBF MMD, source metadata and hashes separately from action-conditioned model metrics. | Code implemented; synthetic fixtures added. No real-data representation result is claimed. |
