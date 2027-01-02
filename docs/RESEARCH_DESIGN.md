@@ -59,7 +59,9 @@ Compare at least:
 Predict P(R > epsilon | pre-decision features) and/or continuous regret. Tune thresholds on validation data only. Candidate-set generation and coverage must be documented.
 
 ## 6. Planner intervention
-Test utility, not just prediction. Compare standard MPC, uncertainty-triggered fallback and decision-risk-triggered fallback. Define fallback behavior in advance (for example shorten planning horizon, replan after a new observation, or use a conservative verified controller). Measure regret/failure reduction against task performance, intervention rate and conservatism.
+Test utility, not just prediction. Compare standard MPC, uncertainty-triggered fallback and decision-risk-triggered fallback. The current offline implementation uses the same uncertainty-penalized candidate fallback for both triggers; only their pre-decision trigger scores and validation-selected thresholds differ. Report that shared fallback and both intervention rates explicitly. Measure regret/failure reduction against task performance, intervention rate and conservatism.
+
+Simulator replay labels are finite-candidate simulator references, not global optimality. The current adapter reconstructs state from a seed and high-level command prefix and gates labels on planner-observation mismatch. It does not snapshot every MuJoCo integration buffer, controller recurrent state, sensor queue, or random-number-generator state. Until a pinned-runtime replay audit demonstrates complete reproducibility, reports must not call these labels exact simulator ground truth.
 
 ## 7. Evaluation
 **Prediction:** state-delta and reward/cost MAE/RMSE; multi-step rollout error by horizon; predictive interval coverage and sharpness; latent metrics plus downstream physical metrics for JEPA.

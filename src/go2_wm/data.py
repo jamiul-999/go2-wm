@@ -6,9 +6,8 @@ pending group and become visible only after all arrays and metadata are flushed.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
-import uuid
 
 import h5py
 import numpy as np
@@ -144,12 +143,41 @@ def validate_episode(record: Mapping[str, object]) -> int:
         valid = np.asarray(record["depth_valid"])
         if not np.isin(valid, (0, 1, False, True)).all():
             raise ValueError("depth_valid must contain only binary validity values")
-    if "rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record:
-        if len(record["frame_timestamps"]) != len(record["rgb"]):
-            raise ValueError("rgb and frame_timestamps must have equal frame counts")
-    if "depth" in record and "frame_timestamps" in record and "depth_timestamps" not in record:
-        if len(record["frame_timestamps"]) != len(record["depth"]):
-            raise ValueError("depth and frame_timestamps must have equal frame counts")
+    if "rgb" in record and "depth" in record:
+        # Each camera stream has its own clock and must share image geometry.
+        required = ("rgb_timestamps", "depth_timestamps", "depth_valid")
+        missing = [key for key in required if key not in record]
+        if missing:
+            raise ValueError(f"RGB-D record is missing required arrays: {missing}")
+        rgb, depth = np.asarray(record["rgb"]), np.asarray(record["depth"])
+        depth_hw = depth.shape[1:3]
+        if rgb.shape[1:3] != depth_hw:
+            raise ValueError("RGB and depth image dimensions must match")
+        if np.asarray(record["depth_valid"]).shape not in (depth.shape, (*depth.shape[:3],)):
+            raise ValueError("depth_valid must match depth frame dimensions")
+        if not np.isfinite(depth).all() or np.any(depth < 0):
+            raise ValueError("depth must contain finite non-negative metric values")
+        validity=np.asarray(record["depth_valid"],dtype=bool)
+        depth_for_mask=depth[...,0] if depth.ndim==4 else depth
+        if validity.ndim==4: validity=validity[...,0]
+        if np.any(validity & (depth_for_mask<=0)):
+            raise ValueError("valid depth pixels must have positive metric depth")
+        rt = np.asarray(record["rgb_timestamps"], dtype=np.float64).reshape(-1)
+        dt = np.asarray(record["depth_timestamps"], dtype=np.float64).reshape(-1)
+        if not np.isfinite(rt).all() or not np.isfinite(dt).all():
+            raise ValueError("RGB-D timestamps must be finite")
+        tolerance = float(record.get("sync_tolerance_seconds", 0.051))
+        if not np.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("sync_tolerance_seconds must be finite and non-negative")
+        nearest = np.min(np.abs(rt[:, None] - dt[None, :]), axis=1)
+        if np.any(nearest > tolerance):
+            raise ValueError("RGB-D streams exceed synchronization tolerance")
+    if ("rgb" in record and "frame_timestamps" in record and "rgb_timestamps" not in record
+            and len(record["frame_timestamps"]) != len(record["rgb"])):
+        raise ValueError("rgb and frame_timestamps must have equal frame counts")
+    if ("depth" in record and "frame_timestamps" in record and "depth_timestamps" not in record
+            and len(record["frame_timestamps"]) != len(record["depth"])):
+        raise ValueError("depth and frame_timestamps must have equal frame counts")
     return n
 
 
@@ -245,6 +273,6 @@ def load_episodes(shard_path: str | Path, episode_ids: list[str] | None = None):
             group = h5["episodes"][eid]
             if str(group.attrs.get("commit_state", "complete")) != "complete":
                 raise ValueError(f"Episode {eid!r} is not committed")
-            record = {key: group[key][...] for key in group.keys()}
+            record = {key: group[key][...] for key in group}
             metadata = json.loads(group.attrs.get("metadata_json", "{}"))
             yield eid, record, metadata

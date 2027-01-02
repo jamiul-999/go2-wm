@@ -1,5 +1,15 @@
 # Go2 World Model Reliability
 
+## Fresh Kaggle research pipeline
+
+The staged notebook is [03_go2_full_research_pipeline_kaggle.ipynb](notebooks/03_go2_full_research_pipeline_kaggle.ipynb).
+It checks the pinned repository/simulator/controller inputs, uses a unique
+artifact directory, and keeps full collection, GPU training, replay labels,
+and paired closed-loop MPC behind explicit opt-ins. The exact setup, input
+paths, pinned commit requirements, smoke checks, and resource estimates are in
+the notebook. Its replay labels are finite-candidate simulator references, not
+claims of global optimality or exact simulator ground truth.
+
 **Working title:** *When Should a World Model Be Trusted? Decision-Aware Error Recognition for Model-Based RL Planning*
 
 **Research question:** Before executing a planned action, can we recognize when an action-conditioned world model is likely to mis-rank candidate action sequences enough to cause meaningful decision regret?

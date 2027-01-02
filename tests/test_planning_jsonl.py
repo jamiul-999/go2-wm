@@ -1,15 +1,16 @@
 import json
-import h5py
+from typing import ClassVar
+
 import numpy as np
 
-import go2_wm.planning as planning
+from go2_wm import planning
 from go2_wm.data import write_episode
 
 
 class DummyPlanner:
     obs_dim = 44
     action_dim = 3
-    p = {"x_std": np.ones(47, dtype=np.float32)}
+    p: ClassVar[dict] = {"x_std": np.ones(47, dtype=np.float32)}
 
     def predict(self, obs, action):
         actions = np.asarray(action, dtype=np.float32)
@@ -54,3 +55,18 @@ def test_generate_decisions_writes_parseable_jsonl_with_actual_line_breaks(tmp_p
     assert len(parsed) == 2
     assert [row["decision_id"] for row in parsed] == ["episode_1:0", "episode_1:1"]
     assert all(len(row["candidate_sequences"]) == 8 for row in parsed)
+    import hashlib
+    for row in parsed:
+        payload={k:v for k,v in row.items() if k!="decision_fingerprint"}
+        expected=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),
+                                           allow_nan=False).encode()).hexdigest()
+        assert row["decision_fingerprint"]==expected
+
+
+def test_common_candidate_scoring_preserves_identical_candidate_panel():
+    first,second=DummyPlanner(),DummyPlanner()
+    candidates=np.zeros((5,3,3),np.float32)
+    results=planning.score_common_candidates({"a":first,"b":second},np.zeros(44,np.float32),candidates)
+    assert np.array_equal(results["a"]["candidate_sequences"],
+                          results["b"]["candidate_sequences"])
+    assert results["a"]["predicted_costs"].shape==(5,)

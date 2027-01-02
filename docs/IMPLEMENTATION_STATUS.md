@@ -1,5 +1,50 @@
 # Implementation status and evidence
 
+## Pipeline hardening revision (branch `codex/kaggle-full-research-pipeline`)
+
+This revision is source implementation only until the validation commands and
+Kaggle stages listed in the final handoff have actually run. The starting tree
+was clean at `2279d3caa53ed812349fc25a8c11e5e4a504ce34`; no existing data,
+checkpoints, experiment outputs, or prior branch refs are intentionally
+replaced.
+
+Implemented in the working revision:
+
+- Explicit `requires_visual_context` dispatch is true only for depth-only
+  visual JEPA and RGB-D JEPA. Presence of `predict_with_hidden` no longer
+  routes numeric predictors through the visual path.
+- Research collection enables RGB and depth. RGB-D episode validation and the
+  research audit check required arrays, geometry, finite metric depth,
+  validity masks, finite monotonic timestamps, synchronization, episode end
+  markers, and controller/simulator provenance. Depth-only remains supported.
+- Collection resume binds each episode to a canonical fingerprint of its
+  declared simulator/controller/camera/randomization/collection spec and
+  rejects conflicting IDs.
+- Split validation rejects duplicate/unknown IDs, overlap, uncovered episodes,
+  unknown split names, and OOD profiles outside `test_ood` when shard metadata
+  is supplied.
+- Decision JSONL rows bind observation, candidates, replay context, and source
+  provenance into a fingerprint. Oracle output checks those fingerprints,
+  rejects malformed/stale/conflicting records, flushes each row, and recovers
+  only an unterminated output tail.
+- A common-candidate scoring API is separate from model-specific CEM. Risk
+  reports include Brier score, log loss, ECE, AUROC/AUPRC, reliability bins,
+  risk-coverage, per-profile metrics, and episode-level bootstrap intervals.
+- Offline uncertainty-triggered and decision-risk-triggered fallback are
+  documented as using the same fallback planner. Closed-loop summaries expose
+  wall-clock cost and intervention rate.
+- Added a fresh-session staged Kaggle notebook with the 320 ID + 180 OOD target,
+  pinned provenance checks, storage estimate, RGB-D smoke checks, safe resume,
+  explicit expensive-stage opt-ins, common-candidate evaluation, replay-label
+  caveats, risk/closed-loop stages, Task-0 representation-only scope, and
+  run-manifest generation.
+
+Not established by this source revision: a successful Kaggle session, camera
+integration, collected full dataset, trained research checkpoint, simulator
+replay fidelity, physical Go2 result, Task-0 decoding, or closed-loop benefit.
+Do not present any such result until it is measured and its artifacts are
+recorded.
+
 **Branch:** `codex/rgbd-jepa-real-evaluation` (based on `codex/research-proposal-alignment`)  
 **Audit date:** 2026-12-27  
 **Simulator contract:** Unitree checkout commit `9a8e1313c762e7f21ca9543950c8323a7d24e230`  

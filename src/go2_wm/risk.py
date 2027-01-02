@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .splits import validate_manifest
+
 FEATURES = (
     "predicted_margin",
     "best_predicted_cost",
@@ -57,11 +59,16 @@ def _features(row):
 def load_labeled(path, epsilon=None):
     """Load decision rows and compute finite-set regret targets from oracle costs."""
     rows = []
+    seen=set()
     with open(path) as stream:
-        for line in stream:
+        for line_number,line in enumerate(stream,1):
             if not line.strip():
                 continue
             record = json.loads(line)
+            did=record.get("decision_id")
+            if not did or did in seen:
+                raise ValueError(f"Missing or duplicate decision_id at line {line_number}")
+            seen.add(did)
             oracle = record.get("oracle")
             if not isinstance(oracle, dict) or "candidate_costs" not in oracle:
                 continue
@@ -69,7 +76,7 @@ def load_labeled(path, epsilon=None):
             scores = np.asarray(record["candidate_scores"], dtype=float)
             if (costs.ndim != 1 or costs.shape != scores.shape
                     or not np.isfinite(costs).all()):
-                continue
+                raise ValueError(f"Malformed oracle costs for {did}")
             selected = int(record["selected_candidate"])
             if selected < 0 or selected >= len(costs):
                 raise ValueError(f"Invalid selected_candidate for {record['decision_id']}")
@@ -77,6 +84,8 @@ def load_labeled(path, epsilon=None):
             rows.append({
                 "episode_id": record["episode_id"],
                 "model_type": record.get("model_type"),
+                "ood_profile": (record.get("source_metadata", {}).get("collection_spec", {}).get("profile")
+                                or record.get("source_metadata", {}).get("randomization_profile", "id")),
                 "features": _features(record).tolist(),
                 "regret": regret,
                 "label": None if epsilon is None else int(regret > epsilon),
@@ -206,8 +215,7 @@ def _best_f1_threshold(y, score):
         fn = int(np.sum((y == 1) & ~pred))
         f1 = 2 * tp / max(2 * tp + fp + fn, 1)
         candidate = (float(f1), float(threshold))
-        if candidate > best:
-            best = candidate
+        best = max(best, candidate)
     return best[1]
 
 
@@ -217,6 +225,9 @@ def _metrics(y, pred, prob):
     fn = int(((y == 1) & (pred == 0)).sum())
     tn = int(((y == 0) & (pred == 0)).sum())
     auroc, auprc = _rank_metrics(y, prob)
+    bins=_calibration_bins(y,prob)
+    ece=float(sum(row["count"]/len(y)*abs(row["mean_predicted_probability"]-
+                                            row["observed_positive_rate"]) for row in bins))
     return {
         "n": len(y),
         "positives": int(y.sum()),
@@ -228,10 +239,48 @@ def _metrics(y, pred, prob):
         "false_positive_rate": fp / max(fp + tn, 1),
         "false_negative_rate": fn / max(fn + tp, 1),
         "brier": float(np.mean((prob - y) ** 2)),
+        "log_loss": float(-np.mean(y*np.log(np.clip(prob,1e-12,1.0))
+                                   +(1-y)*np.log(np.clip(1-prob,1e-12,1.0)))),
+        "ece": ece,
         "auroc": auroc,
         "auprc": auprc,
-        "calibration_bins": _calibration_bins(y, prob),
+        "calibration_bins": bins,
     }
+
+
+def _risk_coverage(regret, probability, points=20):
+    order=np.argsort(probability,kind="stable")
+    result=[]
+    for fraction in np.linspace(0.05,1.0,points):
+        count=max(1,int(np.ceil(len(order)*fraction)))
+        kept=order[:count]
+        result.append({"coverage":float(count/len(order)),"mean_regret":float(np.mean(regret[kept]))})
+    return result
+
+
+def _episode_bootstrap(rows, y, prob, samples=1000, seed=2026):
+    episodes=sorted({r["episode_id"] for r in rows})
+    if len(episodes)<2: return {"episodes":len(episodes),"samples":0,"intervals":{}}
+    by_episode={eid:np.asarray([i for i,r in enumerate(rows) if r["episode_id"]==eid],dtype=int)
+                for eid in episodes}
+    rng=np.random.default_rng(seed); values={"brier":[],"log_loss":[],"ece":[],
+                                            "auroc":[],"auprc":[]}
+    for _ in range(samples):
+        chosen=rng.choice(episodes,size=len(episodes),replace=True)
+        idx=np.concatenate([by_episode[eid] for eid in chosen])
+        yy=y[idx]; pp=np.clip(prob[idx],1e-12,1-1e-12)
+        values["brier"].append(float(np.mean((pp-yy)**2)))
+        values["log_loss"].append(float(-np.mean(yy*np.log(pp)+(1-yy)*np.log(1-pp))))
+        bins=_calibration_bins(yy,pp)
+        values["ece"].append(float(sum(b["count"]/len(yy)*abs(b["mean_predicted_probability"]-
+                                                               b["observed_positive_rate"]) for b in bins)))
+        auroc,auprc=_rank_metrics(yy,pp)
+        if auroc is not None: values["auroc"].append(auroc)
+        if auprc is not None: values["auprc"].append(auprc)
+    return {"episodes":len(episodes),"samples":samples,
+            "intervals":{key:{"lower_2_5":float(np.quantile(v,.025)),
+                              "upper_97_5":float(np.quantile(v,.975))}
+                         for key,v in values.items() if v}}
 
 
 def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.90):
@@ -241,8 +290,14 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
         raise ValueError("epsilon must be finite and non-negative")
     if not 0.0 < epsilon_quantile < 1.0:
         raise ValueError("epsilon_quantile must be between zero and one")
-    split = json.loads(Path(split_file).read_text())["splits"]
+    split_manifest=json.loads(Path(split_file).read_text())
+    validate_manifest(split_manifest)
+    split = split_manifest["splits"]
     rows = load_labeled(decisions, epsilon=None)
+    known=set().union(*(set(ids) for ids in split.values()))
+    unknown=sorted({row["episode_id"] for row in rows}-known)
+    if unknown:
+        raise ValueError(f"Decision rows reference episodes outside the split manifest: {unknown[:10]}")
     source_model_types = {row.get("model_type") for row in rows}
     if len(source_model_types) > 1:
         raise ValueError(
@@ -331,7 +386,9 @@ def train_risk(decisions, split_file, output, epsilon=None, epsilon_quantile=0.9
 
 def evaluate_risk(decisions, split_file, checkpoint, split_name="test_id"):
     payload = json.loads(Path(checkpoint).read_text())
-    ids = set(json.loads(Path(split_file).read_text())["splits"].get(split_name, []))
+    split_manifest=json.loads(Path(split_file).read_text())
+    validate_manifest(split_manifest)
+    ids = set(split_manifest["splits"].get(split_name, []))
     rows = [row for row in load_labeled(decisions, payload["regret_epsilon"])
             if row["episode_id"] in ids]
     expected_source = payload.get("source_model_type")
@@ -350,6 +407,16 @@ def evaluate_risk(decisions, split_file, checkpoint, split_name="test_id"):
     )
     threshold = float(payload["probability_threshold"])
     report = _metrics(y, (prob >= threshold).astype(int), prob)
+    regrets=np.asarray([row["regret"] for row in rows],dtype=float)
+    report["risk_coverage_curve"]=_risk_coverage(regrets,prob)
+    report["episode_bootstrap_95pct"]=_episode_bootstrap(rows,y,prob)
+    profiles={}
+    for profile in sorted({str(row["ood_profile"]) for row in rows}):
+        indices=np.asarray([i for i,row in enumerate(rows) if str(row["ood_profile"])==profile])
+        if len(indices):
+            profiles[profile]={**_metrics(y[indices],(prob[indices]>=threshold).astype(int),prob[indices]),
+                               "episodes":len({rows[i]["episode_id"] for i in indices})}
+    report["per_profile"]=profiles
     baseline_thresholds = payload.get("baseline_thresholds", {})
     baseline_reports = {}
     if "uncertainty_only" in baseline_thresholds:

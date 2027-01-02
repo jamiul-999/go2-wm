@@ -1,6 +1,6 @@
 import json
 
-from go2_wm.risk import evaluate_risk, train_risk
+from go2_wm.risk import _features, evaluate_risk, train_risk
 
 
 def test_risk_report_compares_decision_aware_and_predecision_baselines(tmp_path):
@@ -39,6 +39,18 @@ def test_risk_report_compares_decision_aware_and_predecision_baselines(tmp_path)
     assert set(report["baselines"]) == {"uncertainty_only", "decision_margin_only"}
     assert report["decision_aware_model"]["n"] == 4
     assert report["baselines"]["uncertainty_only"]["n"] == 4
+    assert "log_loss" in report and "ece" in report
+    assert "risk_coverage_curve" in report and "episode_bootstrap_95pct" in report
+    assert set(report["per_profile"]) == {"id"}
+
+
+def test_predecision_features_do_not_depend_on_oracle_targets():
+    row={"candidate_scores":[.1,.2],"candidate_info":[{"uncertainty_proxy":.3},
+         {"uncertainty_proxy":.4}],"obs":[1.,2.],"predicted_margin":.1,
+         "oracle":{"candidate_costs":[0.,100.],"regret":1000.}}
+    first=_features(row)
+    row["oracle"]={"candidate_costs":[100.,0.],"regret":0.}
+    assert (_features(row)==first).all()
 
 
 
@@ -47,7 +59,7 @@ def test_risk_training_rejects_mixed_world_model_architectures(tmp_path):
     split_path.write_text(json.dumps({"splits": {
         "train": ["tr1", "tr2", "tr3", "tr4"],
         "validation": ["va1", "va2", "va3", "va4"],
-        "test_id": [], "test_ood": [],
+        "test_id": ["te1"], "test_ood": ["ood1"],
     }}))
     rows = []
     for i, eid in enumerate(["tr1", "tr2", "tr3", "tr4", "va1", "va2", "va3", "va4"]):

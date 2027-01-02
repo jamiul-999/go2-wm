@@ -6,6 +6,7 @@ from go2_wm.planning import generate_candidate_population
 class FakeVisualDynamics:
     obs_dim = 5
     action_dim = 3
+    requires_visual_context = True
 
     def predict(self, obs, action):
         raise AssertionError("visual model must use predict_with_hidden")
@@ -43,3 +44,22 @@ def test_cem_candidate_generation_propagates_visual_hidden_state():
     assert np.array_equal(np.sort(order), np.arange(16))
     assert np.isfinite(margin) and margin >= 0
     assert metadata["generator"] == "cem"
+
+
+def test_numeric_predictor_is_not_dispatched_by_hidden_method_presence():
+    class Numeric(FakeVisualDynamics):
+        requires_visual_context = False
+
+        def predict(self, obs, action):
+            action = np.asarray(action, dtype=np.float32)
+            if action.ndim == 1:
+                action = action[None, :]
+            return (np.zeros((len(action), self.obs_dim), np.float32),
+                    np.zeros(len(action), np.float32),
+                    np.zeros(len(action), np.float32))
+
+    result = generate_candidate_population(
+        Numeric(), np.zeros(5, np.float32), np.zeros(3, np.float32),
+        n_candidates=8, horizon=2, generator="uniform",
+    )
+    assert result[0].shape == (8, 2, 3)

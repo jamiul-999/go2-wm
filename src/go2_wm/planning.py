@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -111,6 +112,11 @@ class WorldModelPredictor:
                 module.load_state_dict(p[key]); module.eval()
         else: raise ValueError("kind must be mlp, ensemble, jepa or visual_jepa")
         self.obs_dim=int(self.p["obs_dim"]); self.action_dim=int(self.p["action_dim"])
+
+    @property
+    def requires_visual_context(self):
+        """Whether prediction requires an image-derived initial latent state."""
+        return self.kind in ("visual_jepa", "rgbd_jepa")
     def encode_depth_batch(self,depth,valid=None):
         if self.kind!="visual_jepa": raise RuntimeError("encode_depth_batch requires depth-only visual_jepa")
         d=np.asarray(depth,dtype=np.float32)
@@ -279,7 +285,7 @@ def generate_candidate_population(
         raise ValueError("n_candidates must be >=2 and horizon must be positive")
     if generator == "uniform":
         candidates = make_candidates(base_action, n_candidates, horizon, seed)
-        if hasattr(predictor, "predict_with_hidden"):
+        if bool(getattr(predictor, "requires_visual_context", False)):
             if initial_hidden is None: raise ValueError("visual world-model candidate generation requires initial_hidden")
             from .cem import _score_population
             order, scores, _, info, margin, _ = _score_population(
@@ -317,6 +323,33 @@ def generate_candidate_population(
         "elite_count": elites, "seed": int(seed),
         "objective": "predicted cumulative reward cost; uncertainty_penalty=0",
     }
+
+
+def score_common_candidates(predictors, observations, candidate_sequences,
+                            initial_hidden_by_model=None):
+    """Score identical states and candidate arrays with each supplied model.
+
+    This is separate from model-specific CEM: callers must generate/freeze the
+    common panel before invoking any predictor.
+    """
+    from .cem import _score_population
+    candidates=np.asarray(candidate_sequences,dtype=np.float32)
+    if candidates.ndim!=3 or candidates.shape[0]<2 or not np.isfinite(candidates).all():
+        raise ValueError("candidate_sequences must be finite [candidates,horizon,action_dim]")
+    hidden_map=initial_hidden_by_model or {}
+    results={}
+    for name,predictor in predictors.items():
+        obs=np.asarray(observations[name] if isinstance(observations,dict) else observations,
+                       dtype=np.float32)
+        if candidates.shape[2]!=int(predictor.action_dim):
+            raise ValueError(f"{name}: common candidate action dimension mismatch")
+        order,scores,_objective,info,margin,_=_score_population(
+            predictor,obs,candidates,initial_hidden=hidden_map.get(name))
+        results[name]={"candidate_sequences":candidates.copy(),"predicted_costs":scores,
+                       "selected_index":int(order[0]),"ranking":order,
+                       "ranking_margin":margin,"candidate_info":info,
+                       "finite_candidate_predicted_minimum":float(np.min(scores))}
+    return results
 
 
 def generate_decisions(
@@ -415,7 +448,11 @@ def generate_decisions(
                         "simulator_git_commit": meta.get("simulator_git_commit"),
                         "controller_checkpoint": meta.get("controller_checkpoint") or meta.get("checkpoint"),
                         "checkpoint_sha256": meta.get("checkpoint_sha256"),
+                        "collection_spec_fingerprint": meta.get("collection_spec_fingerprint"),
                         "domain_randomization_overrides": meta.get("domain_randomization_overrides", {}),
+                        "domain_randomization_realized": meta.get("domain_randomization_realized", {}),
+                        "camera": meta.get("camera", {}),
+                        "package_versions": meta.get("package_versions", {}),
                         "planner_sensor_corruption": meta.get("planner_sensor_corruption", {}),
                         "rough_terrain": bool(meta.get("rough_terrain", False)),
                         "push_disturbance": bool(meta.get("push_disturbance", False)),
@@ -425,6 +462,11 @@ def generate_decisions(
                         "control_dt_seconds": meta.get("control_dt_seconds"),
                     },
                 }
+                canonical = json.dumps(decision, sort_keys=True, separators=(",", ":"),
+                                       allow_nan=False)
+                decision["decision_fingerprint"] = hashlib.sha256(
+                    canonical.encode("utf-8")
+                ).hexdigest()
                 rows.append(decision)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("x", encoding="utf-8") as fp:
@@ -488,6 +530,14 @@ def main_attach():
     for row in decisions:
         result=oracle.get(row["decision_id"])
         if result is not None:
+            if (not row.get("decision_fingerprint")
+                    or result.get("decision_fingerprint")!=row["decision_fingerprint"]):
+                raise ValueError(f"Oracle fingerprint mismatch for {row['decision_id']}")
+            costs=np.asarray(result.get("candidate_costs"),dtype=np.float64)
+            candidates=np.asarray(row.get("candidate_sequences"),dtype=np.float64)
+            if (candidates.ndim!=3 or costs.shape!=(len(candidates),)
+                    or not np.isfinite(costs).all() or not np.isfinite(candidates).all()):
+                raise ValueError(f"Malformed finite-candidate oracle record for {row['decision_id']}")
             row["oracle"]=result; rows.append(row)
     out.parent.mkdir(parents=True,exist_ok=True)
     with out.open("x") as stream:

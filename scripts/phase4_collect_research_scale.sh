@@ -24,7 +24,8 @@ collect() {
  python "$WM/scripts/phase4_collect_mjlab.py" --simulator-root "$PWD" --checkpoint "$POLICY" \
   --checkpoint-sha256 "$EXPECTED_SHA" --output "$SHARD" --manifest "$MANIFEST" \
   --profile "$profile" --episodes "$count" --steps "$STEPS" --seed "$seed" \
-  --command-interval "$COMMAND_INTERVAL" --camera-depth --camera-size "$CAMERA_SIZE" --camera-interval "$CAMERA_INTERVAL"
+  --command-interval "$COMMAND_INTERVAL" --camera-rgb --camera-depth \
+  --camera-size "$CAMERA_SIZE" --camera-interval "$CAMERA_INTERVAL"
  echo "$profile elapsed_seconds=$((SECONDS-started))"
 }
 if [[ "$MODE" == "smoke" ]]; then

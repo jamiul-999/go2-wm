@@ -13,9 +13,9 @@ checkpoints, or completed oracle records.
 - The planner model state is 44-D (actor observation indices `[0:6] + [9:47]`).
   The planner action is the 3-D high-level body-frame twist
   `[vx, vy, yaw_rate]`. PPO motor actions are stored separately.
-- The stock Go2 flat task has no camera in its robot XML. The project collector
-  can add an optional body-mounted 64×64 RGB/depth camera through the pinned
-  Mjlab CameraSensor API. Camera capture is opt-in and never fabricated.
+- The stock Go2 flat task has no camera in its robot XML. The research-scale
+  collector enables a body-mounted 64×64 RGB and depth camera through the
+  pinned Mjlab CameraSensor API. Depth-only collection remains an ablation.
 - Raw accelerometer/gyro values, foot contact/air-time signals and simulator
   ground truth are stored separately from the 44-D planner observation.
 - Camera frames are timestamped asynchronous streams. Invalid depth pixels are
@@ -50,6 +50,7 @@ export SPLIT=$WM/outputs/research/go2_research_split_v1.json
 bash "$WM/scripts/phase4_collect_research_scale.sh" smoke
 go2wm-validate --shard "$SHARD"
 go2wm-audit-research --shard "$SHARD" --depth-size 64 --min-per-profile 1 \
+  --modality rgbd --sync-tolerance 0.051 \
   --output "$WM/outputs/research/research_shard_smoke_audit_v1.json"
 go2wm-profile-dataset --shard "$SHARD" --target-episodes 500 --target-steps-per-episode 1000 \
   --output "$WM/outputs/research/storage_profile_smoke_v1.json"
@@ -61,8 +62,10 @@ bash "$WM/scripts/phase4_collect_research_scale.sh" full
 Inspect elapsed time, HDF5 size, transitions per second, simulator stability,
 and the manifest. Then append additional batches with **new seed ranges**. For
 example, after the first 10 episodes, the next batch can use
-`--episodes 40 --seed 20010`. The stable episode IDs and HDF5 resume logic skip
-episodes already committed.
+`--episodes 40 --seed 20010`. Resume skips an episode only when its canonical
+collection-spec fingerprint matches the simulator, controller, camera,
+randomization and collection configuration stored with that episode. An ID
+collision with mismatched provenance is an error.
 
 Add OOD episodes to the same new shard so their metadata is preserved:
 
@@ -168,9 +171,10 @@ not a closed-loop planner benchmark.
 
 ## Simulator oracle and finite-candidate regret
 
-Create candidate sets separately for each split and model. Use the same
-candidate count, horizon, decision stride, and seeds when comparing models.
-Start with a small oracle batch to verify replay before scaling.
+Use common-candidate comparison to score the same initial states and candidate
+action arrays across models. Keep this separate from model-specific CEM
+candidate generation. Start with a small simulator replay batch. Report the
+minimum only over each finite candidate set; it is not a global optimum.
 
 Example for the ensemble on the training split:
 
@@ -189,9 +193,14 @@ python "$WM/scripts/phase8_run_oracle_jsonl.py" \
 
 Repeat for validation, `test_id`, and `test_ood`, and for each model whose
 decision-regret performance is being compared. Use separate output files.
-Oracle JSONL execution is resumable; it verifies the source replay state and
-all finite candidate costs before appending a label. Attach oracle outcomes
-only after complete coverage:
+Oracle JSONL execution is resumable by a fingerprint over each decision state,
+candidate array, replay context and provenance. It validates finite candidate
+costs, rejects conflicting rows, flushes each result, and removes only an
+unterminated tail after interruption. These are finite-candidate simulator
+replay references. Seed-plus-command-prefix reconstruction does not snapshot
+every hidden MuJoCo/controller/RNG state, so do not call these exact ground
+truth labels without separate replay-fidelity evidence. Attach outcomes only
+after complete coverage:
 
 ```bash
 go2wm-attach-oracle \

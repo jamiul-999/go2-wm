@@ -1,11 +1,20 @@
 """CLI for collecting episode shards using the exact pinned Unitree Go2 adapter."""
 from __future__ import annotations
+
 import argparse
 import json
 from pathlib import Path
+
 import numpy as np
+
 from .collector import collect_batch
-from .mjlab_adapter import PINNED_UNITREE_COMMIT, PinnedGo2MjlabAdapter, TWIST_HIGH, TWIST_LOW
+from .mjlab_adapter import (
+    PINNED_UNITREE_COMMIT,
+    TWIST_HIGH,
+    TWIST_LOW,
+    PinnedGo2MjlabAdapter,
+)
+
 
 def profile_overrides(profile: str) -> dict:
     fixed_com = {"0": [0.0, 0.0], "1": [0.0, 0.0], "2": [0.0, 0.0]}
@@ -134,7 +143,15 @@ def main() -> None:
         specs.append({"episode_id": episode_id, "seed": seed, "profile": args.profile, "max_steps": args.steps,
             "metadata": {"split_role": "ood" if args.profile.startswith("ood_") else "id",
                          "randomization_profile": args.profile, "domain_randomization_overrides": overrides,
-                         "simulator_git_commit": PINNED_UNITREE_COMMIT, "controller_checkpoint": str(checkpoint)}})
+                         "simulator_git_commit": PINNED_UNITREE_COMMIT, "controller_checkpoint": str(checkpoint),
+                         "checkpoint_sha256": args.checkpoint_sha256, "task": args.task,
+                         "command_interval": args.command_interval,
+                         "camera": {"rgb": args.camera_rgb, "depth": args.camera_depth,
+                                    "width": args.camera_size, "height": args.camera_size,
+                                    "interval": args.camera_interval, "fovy": args.camera_fovy},
+                         "sensor_corruption": sensor_profile_overrides(args.profile),
+                         "rough_terrain": terrain_profile_enabled(args.profile),
+                         "push_disturbance": push_profile_enabled(args.profile)}})
     def adapter_factory(spec):
         return PinnedGo2MjlabAdapter(checkpoint=checkpoint, seed=int(spec["seed"]), task=args.task,
             simulator_root=simulator_root, expected_simulator_commit=PINNED_UNITREE_COMMIT,

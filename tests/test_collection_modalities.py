@@ -120,3 +120,28 @@ def test_depth_stream_must_have_same_shape_validity_mask():
         assert "same shape" in str(exc)
     else:
         raise AssertionError("Expected invalid depth mask shape to fail")
+
+
+def test_rgbd_record_rejects_bad_sync_and_dimensions():
+    base={"obs":np.zeros((1,4),np.float32),"actions":np.zeros((1,3),np.float32),
+          "rewards":np.zeros(1,np.float32),"next_obs":np.zeros((1,4),np.float32),
+          "terminated":np.zeros(1,bool),"truncated":np.zeros(1,bool),
+          "rgb":np.zeros((2,8,8,3),np.uint8),"rgb_timestamps":np.array([0.,1.]),
+          "depth":np.ones((2,8,8),np.float32),"depth_valid":np.ones((2,8,8),np.uint8),
+          "depth_timestamps":np.array([0.,1.])}
+    assert validate_episode(base)==1
+    bad={**base,"depth_timestamps":np.array([0.,1.2])}
+    try:
+        validate_episode(bad)
+    except ValueError as exc:
+        assert "synchronization" in str(exc)
+    else:
+        raise AssertionError("Expected RGB-D synchronization mismatch to fail")
+    bad={**base,"depth":np.ones((2,7,8),np.float32),
+         "depth_valid":np.ones((2,7,8),np.uint8)}
+    try:
+        validate_episode(bad)
+    except ValueError as exc:
+        assert "dimensions" in str(exc)
+    else:
+        raise AssertionError("Expected RGB/depth geometry mismatch to fail")

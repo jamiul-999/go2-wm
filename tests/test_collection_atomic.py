@@ -1,11 +1,11 @@
 import json
+
 import h5py
 import numpy as np
 import pytest
 
 from go2_wm.collector import collect_batch
 from go2_wm.data import list_episodes, write_episode
-from go2_wm.collector import _reconcile_manifest
 
 
 def episode(n=3):
@@ -76,9 +76,31 @@ def test_collector_repairs_manifest_and_removes_abandoned_staging_group(tmp_path
     rows=[json.loads(line) for line in manifest.read_text().splitlines()]
     assert len(rows)==1 and rows[0]["episode_id"]=="ep1"
     assert rows[0]["recovered_from_hdf5_commit"] is True
+    assert rows[0]["collection_spec_fingerprint"]
     assert result["episodes_skipped"]==1
     assert result["recovered_manifest_rows"]==1
     assert result["discarded_pending_groups"]==1
+
+def test_collector_resume_rejects_same_episode_id_with_changed_spec(tmp_path):
+    shard=tmp_path/"data.h5"
+    spec={"episode_id":"ep1","seed":5,"profile":"nominal"}
+    collect_batch(lambda value:FakeAdapter(value["seed"]),[spec],shard,
+        lambda value:lambda step:np.zeros(3,np.float32),max_steps=2)
+    changed={**spec,"profile":"ood_low_friction"}
+    with pytest.raises(ValueError,match="fingerprint"):
+        collect_batch(lambda value:pytest.fail("incompatible data must not be skipped"),[changed],shard,
+            lambda value:lambda step:np.zeros(3,np.float32),max_steps=2)
+
+def test_collector_resume_rejects_manifest_hdf5_fingerprint_conflict(tmp_path):
+    shard,manifest=tmp_path/"data.h5",tmp_path/"data.jsonl"
+    spec={"episode_id":"ep1","seed":5}
+    collect_batch(lambda value:FakeAdapter(value["seed"]),[spec],shard,
+        lambda value:lambda step:np.zeros(3,np.float32),max_steps=2,manifest_path=manifest)
+    row=json.loads(manifest.read_text().strip()); row["collection_spec_fingerprint"]="stale"
+    manifest.write_text(json.dumps(row)+"\n")
+    with pytest.raises(ValueError,match="Manifest/HDF5"):
+        collect_batch(lambda value:pytest.fail("manifest conflict must fail"),[spec],shard,
+            lambda value:lambda step:np.zeros(3,np.float32),max_steps=2,manifest_path=manifest)
 
 def test_mjlab_adapter_model_state_removes_command_slots():
     from go2_wm.mjlab_adapter import model_observation

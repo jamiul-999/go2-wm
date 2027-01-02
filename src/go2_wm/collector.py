@@ -1,6 +1,7 @@
 """Resumable collection orchestration over a pinned simulator adapter."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,12 @@ def collect_episode(adapter: Go2Adapter, episode_id: str, command_schedule,
         if transition["terminated"] or transition.get("truncated", False):
             break
 
+    # Reaching the collector's configured horizon is a valid truncation, not an
+    # incomplete episode. Preserve termination from the simulator when present.
+    if (len(records["truncated"]) == max_steps and records["truncated"]
+            and not records["terminated"][-1]):
+        records["truncated"][-1] = True
+
     n = len(records["obs"])
     for key in list(_OPTIONAL_TRANSITIONS):
         if not records[key]:
@@ -174,10 +181,22 @@ def _manifest_json_default(value):
     raise TypeError(f"Cannot serialize manifest value of type {type(value).__name__}")
 
 
+def collection_spec_fingerprint(spec, max_steps):
+    """Hash the complete declared collection configuration for safe resume."""
+    payload = {"spec": dict(spec), "max_steps": max_steps}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                           default=_manifest_json_default, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _read_manifest_ids(manifest: Path) -> set[str]:
-    ids: set[str] = set()
+    return set(_read_manifest_records(manifest))
+
+
+def _read_manifest_records(manifest: Path) -> dict[str, dict[str, Any]]:
+    records: dict[str, dict[str, Any]] = {}
     if not manifest.exists():
-        return ids
+        return records
     for line_number, line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
@@ -185,10 +204,10 @@ def _read_manifest_ids(manifest: Path) -> set[str]:
         episode_id = str(row.get("episode_id", ""))
         if not episode_id:
             raise ValueError(f"Manifest line {line_number} has no episode_id")
-        if episode_id in ids:
+        if episode_id in records:
             raise ValueError(f"Duplicate episode_id {episode_id!r} in manifest")
-        ids.add(episode_id)
-    return ids
+        records[episode_id] = row
+    return records
 
 
 def _reconcile_manifest(shard: Path, manifest: Path) -> dict[str, int]:
@@ -196,7 +215,8 @@ def _reconcile_manifest(shard: Path, manifest: Path) -> dict[str, int]:
     if not shard.exists():
         return {"recovered_manifest_rows": 0, "discarded_pending_groups": 0}
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest_ids = _read_manifest_ids(manifest)
+    manifest_records = _read_manifest_records(manifest)
+    manifest_ids = set(manifest_records)
     recovered = 0
     discarded = 0
     with h5py.File(shard, "a") as h5:
@@ -219,6 +239,15 @@ def _reconcile_manifest(shard: Path, manifest: Path) -> dict[str, int]:
                 "Manifest references episodes absent from the HDF5 shard: "
                 f"{orphaned[:10]}"
             )
+        for episode_id in sorted(set(manifest_ids) & set(committed)):
+            group = committed[episode_id]
+            metadata = json.loads(group.attrs.get("metadata_json", "{}"))
+            stored = metadata.get("collection_spec_fingerprint")
+            declared = manifest_records[episode_id].get("collection_spec_fingerprint")
+            if not stored or declared != stored:
+                raise ValueError(
+                    f"Manifest/HDF5 collection fingerprint mismatch for {episode_id!r}"
+                )
         with manifest.open("a", encoding="utf-8") as stream:
             for episode_id in sorted(set(committed) - manifest_ids):
                 group = committed[episode_id]
@@ -226,6 +255,7 @@ def _reconcile_manifest(shard: Path, manifest: Path) -> dict[str, int]:
                 row = {
                     "episode_id": episode_id,
                     "seed": metadata.get("seed"),
+                    "collection_spec_fingerprint": metadata.get("collection_spec_fingerprint"),
                     "transitions": int(group.attrs.get("num_transitions", -1)),
                     "shard": str(shard),
                     "metadata": metadata,
@@ -265,7 +295,17 @@ def collect_batch(adapter_factory, episode_specs, shard_path, command_schedule_f
 
     written, skipped = [], []
     for spec, episode_id in zip(specs, ids):
+        fingerprint = collection_spec_fingerprint(spec, max_steps)
         if episode_id in existing:
+            with h5py.File(shard, "r") as h5:
+                group = h5["episodes"][episode_id]
+                metadata = json.loads(group.attrs.get("metadata_json", "{}"))
+            stored = metadata.get("collection_spec_fingerprint")
+            if stored != fingerprint:
+                raise ValueError(
+                    f"Episode {episode_id!r} exists with a missing or incompatible "
+                    "collection-spec fingerprint; refusing resume."
+                )
             skipped.append(episode_id)
             continue
         seed = spec.get("seed")
@@ -279,11 +319,13 @@ def collect_batch(adapter_factory, episode_specs, shard_path, command_schedule_f
             adapter.close()
         metadata = dict(metadata)
         metadata["collection_spec"] = dict(spec)
+        metadata["collection_spec_fingerprint"] = fingerprint
         write_episode(shard, episode_id, records, metadata)
         row = {
             "episode_id": episode_id,
             "seed": seed,
-            "transitions": int(len(records["obs"])),
+            "collection_spec_fingerprint": fingerprint,
+            "transitions": len(records["obs"]),
             "shard": str(shard),
             "metadata": metadata,
         }

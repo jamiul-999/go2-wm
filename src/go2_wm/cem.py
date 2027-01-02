@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ def _score_population(predictor, obs, candidates, uncertainty_penalty=0.0, initi
     total_return = np.zeros(count, dtype=np.float64)
     total_uncertainty = np.zeros(count, dtype=np.float64)
     hidden = None
-    if hasattr(predictor, "predict_with_hidden"):
+    if bool(getattr(predictor, "requires_visual_context", False)):
         if initial_hidden is None:
             raise ValueError("This world model requires an image-derived initial_hidden state")
         h = np.asarray(initial_hidden, dtype=np.float32).reshape(-1)
@@ -189,6 +190,7 @@ def run_closed_loop_cem(
     action_low=DEFAULT_ACTION_LOW, action_high=DEFAULT_ACTION_HIGH,
 ):
     """Standard CEM MPC: execute one command, reobserve, and replan."""
+    started=time.perf_counter()
     if max_steps < 1:
         raise ValueError("max_steps must be positive")
     reset = adapter.reset(seed=seed)
@@ -235,8 +237,11 @@ def run_closed_loop_cem(
     return {
         "controller": "standard_cem", "seed": seed, "steps": len(rows),
         "episode_return": float(sum(row["reward"] for row in rows)),
+        "interventions": 0, "intervention_rate": 0.0,
         "terminated": bool(rows[-1]["terminated"]) if rows else False,
         "truncated": bool(rows[-1]["truncated"]) if rows else False,
+        "wall_clock_seconds": float(time.perf_counter()-started),
+        "seconds_per_decision": float((time.perf_counter()-started)/max(len(rows),1)),
         "transitions": rows,
     }
 
@@ -254,6 +259,7 @@ def run_closed_loop_risk_aware_cem(
     not a safety guarantee.
     """
     from .risk import predict_risk_probability
+    started=time.perf_counter()
 
     if max_steps < 1:
         raise ValueError("max_steps must be positive")
@@ -343,6 +349,8 @@ def run_closed_loop_risk_aware_cem(
         "episode_return": float(sum(row["reward"] for row in rows)),
         "interventions": int(sum(row["intervened"] for row in rows)),
         "intervention_rate": float(np.mean([row["intervened"] for row in rows])) if rows else 0.0,
+        "wall_clock_seconds": float(time.perf_counter()-started),
+        "seconds_per_decision": float((time.perf_counter()-started)/max(len(rows),1)),
         "terminated": bool(rows[-1]["terminated"]) if rows else False,
         "truncated": bool(rows[-1]["truncated"]) if rows else False,
         "risk_threshold": threshold,
